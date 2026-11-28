@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Breadcrumb, BreadcrumbItem, InlineNotification } from '@carbon/react';
 import ExaminationForm from './ExaminationForm';
+import PapExaminationForm from './PapExaminationForm';
 import { examinationService } from '../../services/examinationService';
 import { patientService } from '../../services/patientService';
 import PageLoader from '../../components/PageLoader';
@@ -16,6 +17,7 @@ export default function CreateExaminationPage() {
   const [patients, setPatients] = useState<Patient[]>([]);
   const [isLoadingPatients, setIsLoadingPatients] = useState(true);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [examType, setExamType] = useState<string>('prenatal');
 
   const clearSuccess = useCallback(() => setSuccessMessage(null), []);
   useAutoNotification(successMessage, clearSuccess);
@@ -38,7 +40,11 @@ export default function CreateExaminationPage() {
   const handleSubmit = async (data: CreateExaminationRequest) => {
     const examination = await examinationService.createExamination(data);
     const patientName = patients.find((p) => p.patientId === data.patientId)?.name || 'patient';
-    setSuccessMessage(`Examination for ${patientName} created successfully.`);
+    setSuccessMessage(
+      examination.mrn
+        ? `Examination for ${patientName} created successfully. MRN: ${examination.mrn}`
+        : `Examination for ${patientName} created successfully.`
+    );
     setTimeout(() => {
       navigate(`/examinations/${examination.examinationId}`);
     }, 1200);
@@ -76,12 +82,24 @@ export default function CreateExaminationPage() {
         />
       )}
 
-      <ExaminationForm
-        patients={patients}
-        preselectedPatientId={preselectedPatientId || undefined}
-        onSubmit={handleSubmit}
-        onCancel={handleCancel}
-      />
+      {examType === 'pap_test' ? (
+        <PapExaminationForm
+          patients={patients}
+          preselectedPatientId={preselectedPatientId || undefined}
+          onSubmit={handleSubmit}
+          onCancel={handleCancel}
+          onExamTypeChange={setExamType}
+        />
+      ) : (
+        <ExaminationForm
+          patients={patients}
+          preselectedPatientId={preselectedPatientId || undefined}
+          onSubmit={handleSubmit}
+          onCancel={handleCancel}
+          onExamTypeChange={setExamType}
+          initialExamType={examType}
+        />
+      )}
     </div>
   );
 }

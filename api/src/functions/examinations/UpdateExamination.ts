@@ -32,7 +32,10 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
         }
 
         const body = await request.json() as ExaminationUpdateRequest;
-        // Strip any client-supplied mrn — MRN is immutable once assigned
+        // Strip any client-supplied mrn — MRN is immutable once assigned.
+        // T2: sign/PDF fields (isSigned, signedBy, signedByName, signedAt,
+        //     signatureProvider, signatureEnvelope, pdfBlobName, pdfSha256)
+        //     are NOT destructured here — they are server-controlled (T6).
         const {
             mrn: _discardedMrn, examDate, gestationalAge, gestationalAgeIsManual,
             findings, notes, status, data, etag, examinationType, patientAgeAtExam
@@ -77,7 +80,14 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
             }
         }
 
-        // Validate with merged data
+        // Validate with merged data.
+        // T2: for pap_test completion rules, the validator needs the full merged data blob
+        // (stored pap fields + any updates from the request). Deserialize the stored blob
+        // only when the request doesn't supply new data, so the completion check sees the
+        // full current state.
+        const resolvedData = data !== undefined
+            ? data
+            : deserializeExaminationData(existingExam.data as any);
         const validationData = {
             patientId: existingExam.patientId,
             examDate: examDate || existingExam.examDate,
@@ -86,7 +96,7 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
             gestationalAgeIsManual: gestationalAgeIsManual !== undefined ? gestationalAgeIsManual : existingExam.gestationalAgeIsManual,
             findings: findings !== undefined ? findings : existingExam.findings,
             notes: notes !== undefined ? notes : existingExam.notes,
-            data: data !== undefined ? data : undefined,
+            data: resolvedData,
             examinationType: examinationType !== undefined ? examinationType : existingExam.examinationType,
             patientAgeAtExam: resolvedPatientAge
         };
@@ -171,6 +181,8 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
                     examinationType: updatedLookupEntity.examinationType,
                     data: updatedLookupEntity.data,
                     patientAgeAtExam: updatedLookupEntity.patientAgeAtExam,
+                    // T2: preserve isSigned on primary row (T6 writes it; we must not reset it)
+                    isSigned: updatedLookupEntity.isSigned,
                     updatedAt: now,
                     updatedBy: user.userId
                 };

@@ -3,8 +3,9 @@ import { requireAuth, isAdmin } from '../../shared/auth/authMiddleware';
 import { handleError } from '../../shared/http/errorHandler';
 import { successResponse, unauthorizedResponse, forbiddenResponse, errorResponse } from '../../shared/http/responseHelpers';
 import { getEntity, ensureTableExists, updateEntity } from '../../shared/storage/tableClient';
-import { logExaminationDeleted } from '../../shared/audit/auditService';
+import { logExaminationDeleted, logPapBlobDeleted, logPapBlobDeleteFailed } from '../../shared/audit/auditService';
 import { adjustCounter } from '../../shared/storage/counterService';
+import { deletePapPdfIfExists } from '../../shared/storage/papBlobService';
 import { Examination, MRNLookup } from '../../types';
 
 const EXAMINATIONS_TABLE = 'Examinations';
@@ -98,6 +99,28 @@ export async function deleteExamination(request: HttpRequest, context: Invocatio
         adjustCounter('Counters', 'COUNTER', 'EXAM_TOTAL', -1).catch(err =>
             context.error('Failed to decrement EXAM_TOTAL counter:', err)
         );
+
+        // T8: Delete PAP PDF blob after soft-delete (failure must NOT roll back soft delete)
+        if (examination.examinationType === 'pap_test' && examination.pdfBlobName) {
+            try {
+                await deletePapPdfIfExists(examination.pdfBlobName);
+                logPapBlobDeleted(user.userId, user.username, {
+                    examinationId,
+                    patientId: examination.patientId,
+                    mrn: examination.mrn,
+                    trigger: 'exam_delete'
+                }).catch(() => { /* non-fatal */ });
+            } catch (blobErr: any) {
+                context.error('PAP PDF blob delete failed for examination:', examinationId, blobErr?.message);
+                logPapBlobDeleteFailed(user.userId, user.username, {
+                    examinationId,
+                    patientId: examination.patientId,
+                    mrn: examination.mrn,
+                    trigger: 'exam_delete',
+                    errorCode: blobErr?.code || blobErr?.errorCode || 'UNKNOWN'
+                }).catch(() => { /* non-fatal */ });
+            }
+        }
 
         await logExaminationDeleted(user.userId, examinationId);
 

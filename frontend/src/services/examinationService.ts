@@ -1,11 +1,14 @@
 import api from './api';
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from '../utils/networkError';
 import type {
   Examination,
   CreateExaminationRequest,
   UpdateExaminationRequest,
   ExaminationsListResponse,
   EmailReportRequest,
-  EmailReportResponse
+  EmailReportResponse,
+  EmailReportZipRequest,
+  EmailReportZipResponse
 } from '../types';
 
 export interface GetExaminationsOptions {
@@ -16,10 +19,15 @@ export interface GetExaminationsOptions {
   examinationType?: string;
   patientName?: string;
   continuationToken?: string;
+  /** Page size (server caps at 100). */
+  pageSize?: number;
+  /** pap_test only: filter by signature state (server rejects it for other types). */
+  isSigned?: boolean;
   signal?: AbortSignal;
 }
 
 function extractMessage(err: unknown, fallback: string): string {
+  if (isNetworkError(err)) return NETWORK_ERROR_MESSAGE;
   if (err && typeof err === 'object' && 'response' in err) {
     const r = (err as {
       response?: {
@@ -39,6 +47,25 @@ function extractMessage(err: unknown, fallback: string): string {
     if (typeof e === 'string') return e;
   }
   return fallback;
+}
+
+/** Error bodies of blob requests arrive as Blob: parse the envelope message out of it. */
+async function extractBlobMessage(err: unknown, fallback: string): Promise<string> {
+  const data = err && typeof err === 'object'
+    ? (err as { response?: { data?: unknown } }).response?.data
+    : undefined;
+  if (typeof Blob !== 'undefined' && data instanceof Blob) {
+    try {
+      const parsed = JSON.parse(await data.text()) as { error?: { message?: string } | string };
+      const e = parsed?.error;
+      if (typeof e === 'object' && e?.message) return e.message;
+      if (typeof e === 'string') return e;
+    } catch {
+      /* not JSON — use the fallback */
+    }
+    return fallback;
+  }
+  return extractMessage(err, fallback);
 }
 
 function getResponseStatus(err: unknown): number | undefined {
@@ -82,6 +109,8 @@ class ExaminationService {
         if (opts.examinationType) params.examination_type = opts.examinationType;
         if (opts.patientName) params.patient_name = opts.patientName;
         if (opts.continuationToken) params.continuationToken = opts.continuationToken;
+        if (opts.pageSize) params.pageSize = String(opts.pageSize);
+        if (opts.isSigned !== undefined) params.is_signed = String(opts.isSigned);
       }
       const response = await api.get<ExaminationsListResponse>(this.EXAMINATIONS_BASE_URL, {
         params,
@@ -175,6 +204,21 @@ class ExaminationService {
   }
 
   /**
+   * Sign a completed PAP test (idempotent on the server). The thrown error keeps the axios error as
+   * `cause` so the bulk process can classify it by HTTP status (see utils/papBulkSign.ts).
+   */
+  async signExamination(id: string): Promise<{ isSigned: boolean; examinationId: string }> {
+    try {
+      const response = await api.post<{ isSigned: boolean; examinationId: string }>(
+        `${this.EXAMINATIONS_BASE_URL}/${id}/sign`
+      );
+      return response.data;
+    } catch (err) {
+      throw new Error(extractMessage(err, 'Failed to sign examination'), { cause: err });
+    }
+  }
+
+  /**
    * Email the examination PDF to a recipient through the caller's own mail provider.
    * On failure the thrown error keeps the axios error as `cause`, so
    * `getEmailErrorMessage()` can map the REQ-EML-05 codes (EMAIL_AUTH_FAILED, ...).
@@ -191,6 +235,76 @@ class ExaminationService {
     } catch (err) {
       throw new Error(extractMessage(err, 'Failed to send report'), { cause: err });
     }
+  }
+
+  /**
+   * Download the stored signed PDF of a PAP test. A missing blob yields an error for which
+   * `isPdfGoneError()` is true.
+   */
+  async getPapPdf(id: string): Promise<Blob> {
+    try {
+      const response = await api.get<Blob>(`${this.EXAMINATIONS_BASE_URL}/${id}/pdf`, {
+        responseType: 'blob',
+      });
+      return response.data;
+    } catch (err) {
+      throw new Error(await extractBlobMessage(err, 'Failed to load the PDF'), { cause: err });
+    }
+  }
+
+  /** Recreate the signed PDF of a PAP test whose blob is gone (re-signs as the caller if needed). */
+  async recreatePapPdf(id: string): Promise<void> {
+    try {
+      await api.post(`${this.EXAMINATIONS_BASE_URL}/${id}/pdf`);
+    } catch (err) {
+      const status = getResponseStatus(err);
+      if (status === 409) {
+        const conflictError = new Error(
+          'This examination record was modified by another user. Please reload and try again.',
+          { cause: err }
+        ) as Error & { isConcurrencyConflict: boolean };
+        conflictError.isConcurrencyConflict = true;
+        throw conflictError;
+      }
+      throw new Error(extractMessage(err, 'Failed to recreate the PDF'), { cause: err });
+    }
+  }
+
+  /**
+   * Email the stored PAP PDF as a (optionally password-protected) ZIP. The thrown error keeps the
+   * axios error as `cause` for `getEmailErrorMessage()` and `isPdfGoneError()`.
+   */
+  async emailReportZip(id: string, data: EmailReportZipRequest): Promise<EmailReportZipResponse> {
+    try {
+      const response = await api.post<EmailReportZipResponse>(
+        `${this.EXAMINATIONS_BASE_URL}/${id}/email-report-zip`,
+        data
+      );
+      return response.data;
+    } catch (err) {
+      throw new Error(extractMessage(err, 'Failed to send report'), { cause: err });
+    }
+  }
+
+  /**
+   * Mark a completed PAP test as reviewed. There is no dedicated endpoint: this is a regular update
+   * carrying the stored content with status 'reviewed' (ETag in the body).
+   */
+  async markPapReviewed(exam: Examination): Promise<Examination> {
+    if (!exam.etag) throw new Error('Examination version is unknown. Please reload.');
+    return this.updateExamination(
+      exam.examinationId,
+      {
+        examDate: exam.examDate,
+        status: 'reviewed',
+        examinationType: 'pap_test',
+        notes: exam.notes,
+        data: exam.data,
+        patientAgeAtExam: exam.patientAgeAtExam,
+        etag: exam.etag,
+      },
+      exam.etag
+    );
   }
 
   /**

@@ -5,14 +5,19 @@ import {
   Header,
   HeaderName,
   HeaderNavigation,
+  HeaderMenuButton,
   HeaderMenuItem,
   HeaderGlobalBar,
   HeaderGlobalAction,
+  SideNav,
+  SideNavItems,
+  SideNavLink,
   Content,
   Theme,
 } from '@carbon/react';
 import { UserAvatar, Logout } from '@carbon/icons-react';
 import { useAuth } from '../contexts/AuthContext';
+import OfflineBanner from './OfflineBanner';
 
 interface LayoutProps {
   children: ReactNode;
@@ -34,6 +39,8 @@ export default function Layout({ children }: LayoutProps) {
   const { user, isAuthenticated, logout } = useAuth();
   const navigate = useNavigate();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  // Phone/tablet navigation (the header nav is hidden below Carbon's 'lg' breakpoint).
+  const [sideNavOpen, setSideNavOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -64,9 +71,32 @@ export default function Layout({ children }: LayoutProps) {
 
   const lastLoginStr = formatLastLogin(user?.last_login);
 
+  const navItems: Array<{ href: string; label: string }> = [];
+  if (isAuthenticated && user) {
+    navItems.push(
+      { href: '/dashboard', label: 'Dashboard' },
+      { href: '/patients', label: 'Patients' },
+      { href: '/examinations', label: 'Exams' }
+    );
+    if (user.role === 'doctor' || user.role === 'admin') {
+      navItems.push({ href: '/examinations/pap-drafts', label: 'PAP Drafts' });
+    }
+    if (user.role === 'admin') {
+      navItems.push({ href: '/users', label: 'Users' }, { href: '/audit-logs', label: 'Audit Logs' });
+    }
+  }
+
   return (
     <Theme theme="white">
       <Header aria-label="AG Forms">
+        {navItems.length > 0 && (
+          <HeaderMenuButton
+            aria-label={sideNavOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            isCollapsible
+            isActive={sideNavOpen}
+            onClick={() => setSideNavOpen((prev) => !prev)}
+          />
+        )}
         <HeaderName href="/" prefix="">
           AG Forms
         </HeaderName>
@@ -76,6 +106,9 @@ export default function Layout({ children }: LayoutProps) {
             <HeaderMenuItem href="/dashboard">Dashboard</HeaderMenuItem>
             <HeaderMenuItem href="/patients">Patients</HeaderMenuItem>
             <HeaderMenuItem href="/examinations">Exams</HeaderMenuItem>
+            {(user.role === 'doctor' || user.role === 'admin') && (
+              <HeaderMenuItem href="/examinations/pap-drafts">PAP Drafts</HeaderMenuItem>
+            )}
             {/* TASK-011: Admin-only Users link */}
             {user.role === 'admin' && (
               <HeaderMenuItem href="/users">Users</HeaderMenuItem>
@@ -180,7 +213,26 @@ export default function Layout({ children }: LayoutProps) {
         </HeaderGlobalBar>
       </Header>
 
+      {navItems.length > 0 && (
+        <SideNav
+          aria-label="Side navigation"
+          isChildOfHeader
+          expanded={sideNavOpen}
+          onOverlayClick={() => setSideNavOpen(false)}
+          onSideNavBlur={() => setSideNavOpen(false)}
+        >
+          <SideNavItems>
+            {navItems.map((item) => (
+              <SideNavLink key={item.href} href={item.href}>
+                {item.label}
+              </SideNavLink>
+            ))}
+          </SideNavItems>
+        </SideNav>
+      )}
+
       <Content>
+        <OfflineBanner />
         {children}
       </Content>
     </Theme>

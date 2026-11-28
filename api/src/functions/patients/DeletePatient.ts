@@ -4,8 +4,9 @@ import { handleError } from '../../shared/http/errorHandler';
 import { successResponse, unauthorizedResponse, forbiddenResponse, notFoundResponse } from '../../shared/http/responseHelpers';
 import { ensureTableExists, getEntity, queryEntities, updateEntity } from '../../shared/storage/tableClient';
 import { Patient, Examination, MRNLookup } from '../../types';
-import { logPatientDeleted } from '../../shared/audit/auditService';
+import { logPatientDeleted, logPapBlobDeleted, logPapBlobDeleteFailed } from '../../shared/audit/auditService';
 import { adjustCounter } from '../../shared/storage/counterService';
+import { deletePapPdfIfExists } from '../../shared/storage/papBlobService';
 
 const PATIENTS_TABLE = 'Patients';
 const EXAMINATIONS_TABLE = 'Examinations';
@@ -13,6 +14,7 @@ const EXAMINATIONS_TABLE = 'Examinations';
 async function cascadeDeleteExaminations(
     examinations: Examination[],
     deletedBy: string,
+    deletedByUsername: string,
     now: string,
     context: InvocationContext
 ): Promise<void> {
@@ -48,6 +50,28 @@ async function cascadeDeleteExaminations(
         }
 
         context.log('Examination cascade-deleted:', { examinationId: exam.examinationId, deletedBy });
+
+        // T8: Delete PAP PDF blob (failure must NOT roll back soft delete)
+        if (exam.examinationType === 'pap_test' && exam.pdfBlobName) {
+            try {
+                await deletePapPdfIfExists(exam.pdfBlobName);
+                logPapBlobDeleted(deletedBy, deletedByUsername, {
+                    examinationId: exam.examinationId,
+                    patientId: exam.patientId,
+                    mrn: exam.mrn,
+                    trigger: 'patient_delete'
+                }).catch(() => { /* non-fatal */ });
+            } catch (blobErr: any) {
+                context.error('PAP PDF blob delete failed during patient cascade for examination:', exam.examinationId, blobErr?.message);
+                logPapBlobDeleteFailed(deletedBy, deletedByUsername, {
+                    examinationId: exam.examinationId,
+                    patientId: exam.patientId,
+                    mrn: exam.mrn,
+                    trigger: 'patient_delete',
+                    errorCode: blobErr?.code || blobErr?.errorCode || 'UNKNOWN'
+                }).catch(() => { /* non-fatal */ });
+            }
+        }
     }
 }
 
@@ -93,7 +117,7 @@ export async function deletePatient(request: HttpRequest, context: InvocationCon
         const now = new Date().toISOString();
 
         if (activeExaminations.length > 0) {
-            await cascadeDeleteExaminations(activeExaminations, user.userId, now, context);
+            await cascadeDeleteExaminations(activeExaminations, user.userId, user.username, now, context);
         }
 
         // Soft-delete the patient

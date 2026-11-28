@@ -78,6 +78,22 @@ export interface MRNLookup extends BaseEntity {
     patientId?: string; // Denormalized for context
 }
 
+// ── PAP Test cytology data (T1) ────────────────────────────────────────────────
+
+/**
+ * Bethesda-based cytology data stored in fetuses[0].pap for pap_test examinations (D3).
+ * All fields are optional so draft saves can be partial (see T2 completion validation).
+ */
+export interface PapTestData {
+    materialSource?: string;         // controlled list — PAP_MATERIAL_SOURCE
+    clinicalDiagnosis?: string;      // free text, max 1000 chars
+    specimenAdequacy?: string;       // controlled list — PAP_SPECIMEN_ADEQUACY (required on completion)
+    generalCategorization?: string;  // controlled list — PAP_GENERAL_CATEGORIZATION (required when Satisfactory)
+    bethesdaInterpretation?: string; // controlled list — PAP_BETHESDA_INTERPRETATION (required when Satisfactory)
+    recommendation?: string;         // free text, max 1000 chars
+    microscopicDescription?: string; // free text, max 5000 chars
+}
+
 // ── Observable Fetus-Array Data Model (ST-04) ─────────────────────────────────
 
 /**
@@ -108,7 +124,9 @@ export interface GaFromBiometry {
 
 /**
  * Clinical sub-data for a single fetus.
- * Shared structure for both prenatal and first-trimester exams.
+ * Shared structure for prenatal, first-trimester, and PAP test exams.
+ * T1 (D3): pap_test stores cytology in fetuses[0].pap — all other pap_test biometry/doppler/etc.
+ *          fields are ignored and must not be sent by the client.
  */
 export interface FetusSectionData {
     index: number;
@@ -118,6 +136,7 @@ export interface FetusSectionData {
     ultrasoundFindings?: Record<string, string>; // purely descriptive
     anatomy?: Record<string, string>;                     // purely descriptive free-text
     markers?: Record<string, string>;                     // first_trimester only: soft markers
+    pap?: PapTestData;                                    // pap_test only (T1/D3)
 }
 
 /**
@@ -215,7 +234,7 @@ export interface Examination extends BaseEntity {
     gestationalAge?: string; // e.g., "28w 3d" — GA from LMP
     gestationalAgeIsManual?: boolean;
     status: 'draft' | 'completed' | 'reviewed';
-    examinationType?: string; // "prenatal" | "first_trimester"
+    examinationType?: string; // "prenatal" | "first_trimester" | "pap_test"
     notes?: string;
     findings?: string;
     data?: ExaminationData; // all clinical measurement data (serialized as JSON in Table Storage)
@@ -227,6 +246,15 @@ export interface Examination extends BaseEntity {
     createdByName?: string; // denormalized username
     isDeleted: boolean;
     deletedAt?: string;
+    // ── PAP test signing and PDF fields (T1 / S8) — server-controlled, never set by client ──
+    isSigned?: boolean;              // pap_test only; set to false on create, true after sign
+    signedBy?: string;               // userId of the signer
+    signedByName?: string;           // denormalized full name of the signer
+    signedAt?: string;               // ISO 8601 timestamp
+    signatureProvider?: string;      // QES provider key (e.g. "mock")
+    signatureEnvelope?: string;      // serialized QES signature envelope (opaque string)
+    pdfBlobName?: string;            // blob path in pap-pdfs container; cleared on 410 (T6)
+    pdfSha256?: string;              // SHA-256 hex digest of the stored PDF
 }
 
 /**
@@ -263,6 +291,7 @@ export interface TokenPayload {
     userId: string;
     username: string;
     role: string;
+    fullName?: string; // T6: included in token for PAP PDF signature block
     iat?: number; // Issued at
     exp?: number; // Expiration
 }

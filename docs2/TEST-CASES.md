@@ -4,7 +4,7 @@
 **Version:** 1.0  
 **Date:** June 15, 2026  
 **Based on:** Documentation v2.0  
-**Total Test Cases:** 179
+**Total Test Cases:** 210
 
 ---
 
@@ -19,7 +19,8 @@
 7. [Email Report Delivery (25 Cases)](#6-email-report-delivery-25-cases)
 8. [Security & Authorization (20 Cases)](#7-security--authorization-20-cases)
 9. [Edge Cases & Error Scenarios (20 Cases)](#8-edge-cases--error-scenarios-20-cases)
-10. [Test Execution Guidelines](#test-execution-guidelines)
+10. [PAP Test (Cytology) (16 Cases)](#9-pap-test-cytology-16-cases)
+11. [Test Execution Guidelines](#test-execution-guidelines)
 
 ---
 
@@ -35,7 +36,8 @@
 | Email Report Delivery | 25 | P1 |
 | Security & Authorization | 20 | P0 |
 | Edge Cases & Error Scenarios | 20 | P2 |
-| **TOTAL** | **194** | - |
+| PAP Test (Cytology) | 16 | P0 |
+| **TOTAL** | **210** | - |
 
 ### Test Coverage by Role
 
@@ -2150,6 +2152,167 @@ Doctors send the PDF report from their **own** mailbox (Gmail, Yahoo or a Generi
   - No "next page" shown
 - **Priority:** P2
 - **Role:** Any
+
+---
+
+## 9. PAP TEST (CYTOLOGY) (16 Cases)
+
+**TC-PAP-001: Create Draft With Minimal Data**
+- **Steps:**
+  1. Open "New PAP test", pick a patient, enter only the collection date
+  2. Save as draft
+- **Expected Result:**
+  - Draft is saved with `isSigned=false`; it appears in the PAP drafts list
+  - An MRN is assigned by the system (the form has no MRN field)
+- **Priority:** P0
+- **Role:** Doctor
+
+**TC-PAP-002: Completion Validation**
+- **Steps:**
+  1. Open a draft with missing required cytology fields
+  2. Set the status to `completed`
+- **Expected Result:**
+  - Save is rejected with field-level messages; the draft is unchanged
+  - With all required fields filled the save succeeds
+- **Priority:** P0
+- **Role:** Doctor
+
+**TC-PAP-003: Sign Completed Tests (Bulk)**
+- **Steps:**
+  1. Have two completed, unsigned PAP tests
+  2. In the PAP drafts list press "Sign completed (2)" and confirm
+- **Expected Result:**
+  - Progress is shown per test; both end as signed (signer = the current user)
+  - Navigating to another page does not stop or lose the progress
+  - Pressing the button again does not sign anything twice
+- **Priority:** P0
+- **Role:** Doctor
+
+**TC-PAP-004: Sign Failure Leaves Test Unsigned**
+- **Steps:**
+  1. Start the API with `QES_MOCK_OFFLINE=1`
+  2. Sign a completed test
+- **Expected Result:**
+  - 502 "Signing service unavailable"; the test stays `completed` and unsigned
+  - A `PAP_SIGN_FAILED` audit entry with a reason code and no provider message
+  - After removing the setting the test can be signed
+- **Priority:** P0
+- **Role:** Doctor
+
+**TC-PAP-005: Sign Is Idempotent and Concurrency-Safe**
+- **Steps:**
+  1. Sign a signed test again (API call or second browser tab)
+- **Expected Result:**
+  - 200 "Examination already signed", signer and timestamp unchanged
+  - Two simultaneous sign calls: one wins, the other gets 409 or the already-signed result
+- **Priority:** P1
+- **Role:** Doctor
+
+**TC-PAP-006: Signed PDF Download and Print**
+- **Steps:**
+  1. Open a signed test and use Print / download
+- **Expected Result:**
+  - A PDF named `{MRN}_{date}.pdf` is delivered; it contains the cytology data and the signer name
+  - With the mock provider the PDF carries the "TEST SIGNATURE – NOT LEGALLY VALID" marker
+  - `PAP_PDF_DOWNLOADED` audit entry; a viewer can download, but has no sign/recreate/email actions
+- **Priority:** P0
+- **Role:** Doctor, Viewer
+
+**TC-PAP-007: Unsigned Test Has No PDF**
+- **Steps:**
+  1. Open a completed, unsigned test
+- **Expected Result:**
+  - Print and Email are disabled with the hint "Awaiting signature"
+  - `GET /examinations/{id}/pdf` returns 404
+- **Priority:** P1
+- **Role:** Doctor
+
+**TC-PAP-008: Missing PDF Blob and Recreation**
+- **Steps:**
+  1. Delete the PDF blob of a signed test from storage
+  2. Press Print
+  3. Press "Recreate PDF"
+- **Expected Result:**
+  - The download returns 410 and the UI offers "Recreate PDF"; `PAP_BLOB_MISSING_DETECTED` is audited once
+  - Recreation returns a new PDF with a "recreated" notice; signer fields show the recreating user; `PAP_PDF_RECREATED` is audited
+  - Examination data and status are unchanged
+- **Priority:** P0
+- **Role:** Doctor
+
+**TC-PAP-009: Email Encrypted ZIP**
+- **Steps:**
+  1. With a saved email provider, email a signed test with "Encrypt ZIP" on and a password of at least 8 characters
+  2. Open the attachment with 7-Zip or WinRAR
+- **Expected Result:**
+  - 202 accepted; the status becomes `reviewed`
+  - The ZIP contains `{MRN}_{date}.pdf` and asks for the password (AES-256)
+  - The password appears nowhere in the response, the audit entry or the logs; the email body says the ZIP is encrypted and the password is sent separately
+- **Priority:** P0
+- **Role:** Doctor
+
+**TC-PAP-010: Email Plain ZIP**
+- **Steps:**
+  1. Email a signed test with encryption switched off
+- **Expected Result:**
+  - The ZIP opens without a password (including in Windows Explorer); `zip_encrypted=false` in the response and audit
+- **Priority:** P1
+- **Role:** Doctor
+
+**TC-PAP-011: ZIP Email Validation and Preconditions**
+- **Steps:**
+  1. Call `email-report-zip` with `encrypt_zip` as the string `"true"`, then with a 7-character password, then for an unsigned test, then without a configured provider
+- **Expected Result:**
+  - 400, 400, 422 and 409 `EMAIL_PROVIDER_NOT_CONFIGURED` respectively; nothing is sent; the status does not change
+- **Priority:** P1
+- **Role:** Doctor
+
+**TC-PAP-012: Mark as Reviewed Manually**
+- **Steps:**
+  1. Open a signed test and press "Mark as reviewed"
+- **Expected Result:**
+  - Status becomes `reviewed` without sending an email; a concurrent edit produces the concurrency-conflict message and no overwrite
+- **Priority:** P1
+- **Role:** Doctor
+
+**TC-PAP-013: Delete Is Admin-Only and Removes the PDF**
+- **Steps:**
+  1. As doctor, try to delete a signed PAP test
+  2. As admin, delete it
+- **Expected Result:**
+  - Doctor: 403
+  - Admin: the examination is soft-deleted and its PDF blob is removed (`PAP_BLOB_DELETED`); a blob delete failure is audited as `PAP_BLOB_DELETE_FAILED` and does not block the delete
+  - Deleting the patient does the same for all of the patient's PAP tests
+- **Priority:** P0
+- **Role:** Administrator
+
+**TC-PAP-014: Server-Controlled Fields Cannot Be Forged**
+- **Steps:**
+  1. Create or update a PAP test with `isSigned: true`, `signedBy`, `pdfBlobName` in the body
+- **Expected Result:**
+  - The values are ignored; the stored examination stays unsigned and `pdfBlobName` is never returned by any endpoint
+- **Priority:** P0
+- **Role:** Doctor
+
+**TC-PAP-015: Offline and Phone Use (PWA)**
+- **Steps:**
+  1. Load the app over HTTPS, go offline (DevTools "Offline")
+  2. Reload; then open a patient list
+  3. Check the Application tab and Cache Storage
+  4. Repeat at a 390 px wide viewport
+- **Expected Result:**
+  - The app shell loads offline and an offline banner is shown; API calls fail with the friendly "no connection" message
+  - No `/api/` response is present in any cache
+  - At phone width the navigation is a menu button with a side panel, tables scroll inside their container and controls are at least 44 px high
+- **Priority:** P1
+- **Role:** Doctor
+
+**TC-PAP-016: Logout Clears PAP Client State**
+- **Steps:**
+  1. Select a patient-search mode on the PAP drafts page, then log out and log in as another user
+- **Expected Result:**
+  - The previous mode and any bulk-sign progress are not present for the new user
+- **Priority:** P2
+- **Role:** Doctor
 
 ---
 

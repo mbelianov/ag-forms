@@ -1,0 +1,276 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import type { EmailProviderSettings, Examination } from '../../types';
+
+const patientServiceMock = vi.hoisted(() => ({ getPatient: vi.fn() }));
+const providerServiceMock = vi.hoisted(() => ({ getProvider: vi.fn() }));
+const examinationServiceMock = vi.hoisted(() => ({
+  emailReportZip: vi.fn(),
+  getPapPdf: vi.fn(),
+  recreatePapPdf: vi.fn(),
+  markPapReviewed: vi.fn(),
+}));
+
+vi.mock('../../services/patientService', () => ({ patientService: patientServiceMock }));
+vi.mock('../../services/emailProviderService', () => ({ emailProviderService: providerServiceMock }));
+vi.mock('../../services/examinationService', () => ({ examinationService: examinationServiceMock }));
+
+import PapEmailModal from './PapEmailModal';
+import PapReportActions from './PapReportActions';
+import { usePapReport } from '../../hooks/usePapReport';
+
+// jsdom has no ResizeObserver, which Carbon's Modal/TextArea use.
+vi.stubGlobal(
+  'ResizeObserver',
+  class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+);
+
+const configuredProvider: EmailProviderSettings = {
+  configured: true,
+  provider: 'google',
+  from_email: 'dr.ivanova@gmail.com',
+  from_name: 'Dr. Maria Ivanova',
+};
+
+function makeExam(overrides: Partial<Examination> = {}): Examination {
+  return {
+    examinationId: 'exam-1',
+    mrn: 'MRN-IVAN-2026-000001',
+    patientId: 'patient-1',
+    patientName: 'Ivana Petrova',
+    examDate: '2026-11-07',
+    status: 'completed',
+    examinationType: 'pap_test',
+    isSigned: true,
+    pdfBlobName: 'pap/exam-1.pdf',
+    createdBy: 'u1',
+    createdAt: '2026-11-07T10:00:00Z',
+    isDeleted: false,
+    etag: 'etag-1',
+    ...overrides,
+  };
+}
+
+const gone = () => new Error('PDF no longer available', { cause: { response: { status: 410 } } });
+
+// ── Email modal ────────────────────────────────────────────────────────────
+
+function renderModal(props: Partial<Parameters<typeof PapEmailModal>[0]> = {}) {
+  const onClose = vi.fn();
+  const onSent = vi.fn();
+  const onPdfGone = vi.fn();
+  render(
+    <MemoryRouter>
+      <PapEmailModal
+        examination={makeExam()}
+        open
+        onClose={onClose}
+        onSent={onSent}
+        onPdfGone={onPdfGone}
+        {...props}
+      />
+    </MemoryRouter>
+  );
+  return { onClose, onSent, onPdfGone };
+}
+
+const send = () => screen.getByRole('button', { name: 'Confirm and send' }) as HTMLButtonElement;
+const passwordInput = () => screen.getByLabelText('ZIP password') as HTMLInputElement;
+
+async function ready() {
+  await waitFor(() => expect(screen.getByLabelText('Recipient Email')).toBeTruthy());
+}
+
+describe('PapEmailModal', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    patientServiceMock.getPatient.mockResolvedValue({
+      patientId: 'patient-1',
+      email: 'patient@example.com',
+      birthDate: '1985-03-07',
+    });
+    providerServiceMock.getProvider.mockResolvedValue(configuredProvider);
+    examinationServiceMock.emailReportZip.mockResolvedValue({
+      message: 'accepted',
+      recipient_email: 'patient@example.com',
+      delivery_status: 'accepted',
+      recipient_overridden: false,
+      zip_encrypted: true,
+    });
+  });
+
+  afterEach(() => cleanup());
+
+  it('prefills recipient, subject, and the DDMMYYYY password with protection on', async () => {
+    renderModal();
+    await ready();
+    expect((screen.getByLabelText('Recipient Email') as HTMLInputElement).value).toBe('patient@example.com');
+    expect((screen.getByLabelText('Subject') as HTMLInputElement).value).toBe(
+      'Laboratory Results \u2013 PAP Test'
+    );
+    expect(passwordInput().value).toBe('07031985');
+    expect(send().disabled).toBe(false);
+  });
+
+  it('sends real booleans and the password, without a recipient override', async () => {
+    renderModal();
+    await ready();
+    fireEvent.change(screen.getByLabelText(/Treatment plan/), { target: { value: 'Repeat in 12 months' } });
+    fireEvent.click(send());
+    await waitFor(() => expect(examinationServiceMock.emailReportZip).toHaveBeenCalledTimes(1));
+    const [id, body] = examinationServiceMock.emailReportZip.mock.calls[0];
+    expect(id).toBe('exam-1');
+    expect(body.encrypt_zip).toBe(true);
+    expect(body.zip_password).toBe('07031985');
+    expect(body.message).toBe('Repeat in 12 months');
+    expect('recipient_email' in body).toBe(false);
+  });
+
+  it('blocks sending while the password is shorter than 8 characters', async () => {
+    renderModal();
+    await ready();
+    fireEvent.change(passwordInput(), { target: { value: '1234567' } });
+    expect(send().disabled).toBe(true);
+    fireEvent.change(passwordInput(), { target: { value: '12345678' } });
+    expect(send().disabled).toBe(false);
+  });
+
+  it('turning protection off hides the password and requires explicit confirmation', async () => {
+    renderModal();
+    await ready();
+    fireEvent.click(screen.getByRole('switch'));
+    expect(screen.queryByLabelText('ZIP password')).toBeNull();
+    expect(send().disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('I confirm the report will be sent unprotected'));
+    expect(send().disabled).toBe(false);
+    fireEvent.click(send());
+
+    await waitFor(() => expect(examinationServiceMock.emailReportZip).toHaveBeenCalledTimes(1));
+    const body = examinationServiceMock.emailReportZip.mock.calls[0][1];
+    expect(body.encrypt_zip).toBe(false);
+    expect('zip_password' in body).toBe(false);
+  });
+
+  it('warns about a missing patient email and requires a recipient', async () => {
+    patientServiceMock.getPatient.mockResolvedValue({ patientId: 'patient-1', birthDate: '1985-03-07' });
+    renderModal();
+    await ready();
+    expect(screen.getByText('No patient email')).toBeTruthy();
+    expect(send().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Recipient Email'), { target: { value: 'x@example.com' } });
+    expect(send().disabled).toBe(false);
+    fireEvent.click(send());
+    await waitFor(() => expect(examinationServiceMock.emailReportZip).toHaveBeenCalled());
+    expect(examinationServiceMock.emailReportZip.mock.calls[0][1].recipient_email).toBe('x@example.com');
+  });
+
+  it('shows the settings link when the provider is not configured', async () => {
+    providerServiceMock.getProvider.mockResolvedValue({ configured: false });
+    renderModal();
+    await waitFor(() => expect(screen.getByText('Go to Email Settings')).toBeTruthy());
+    expect(send().disabled).toBe(true);
+  });
+
+  it('reports a 410 to the parent instead of showing a generic error', async () => {
+    examinationServiceMock.emailReportZip.mockRejectedValue(gone());
+    const { onPdfGone } = renderModal();
+    await ready();
+    fireEvent.click(send());
+    await waitFor(() => expect(onPdfGone).toHaveBeenCalledTimes(1));
+  });
+
+  it('notifies the parent after the user closes a successful send', async () => {
+    const { onSent, onClose } = renderModal();
+    await ready();
+    fireEvent.click(send());
+    await waitFor(() => expect(screen.getByText('Report accepted')).toBeTruthy());
+    fireEvent.click(screen.getByText('Close', { selector: 'button.cds--btn--secondary' }));
+    expect(onClose).toHaveBeenCalled();
+    expect(onSent).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ── Report actions + hook ──────────────────────────────────────────────────
+
+function Harness({ exam, canEdit = true }: { exam: Examination; canEdit?: boolean }) {
+  const report = usePapReport(exam, canEdit, vi.fn());
+  return (
+    <>
+      <PapReportActions report={report} canEdit={canEdit} status={exam.status} />
+      {report.error && <div role="alert">{report.error}</div>}
+      {report.info && <div data-testid="info">{report.info}</div>}
+    </>
+  );
+}
+
+describe('PapReportActions', () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => cleanup());
+
+  it('disables Print and Email with the awaiting-signature hint for an unsigned test', () => {
+    render(<Harness exam={makeExam({ isSigned: false, pdfBlobName: undefined })} />);
+    expect((screen.getByRole('button', { name: /Print report/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /Email report/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Awaiting signature')).toBeTruthy();
+    expect(screen.queryByText('Mark as reviewed')).toBeNull();
+  });
+
+  it('offers Print, Email and Mark as reviewed for a signed test with a stored PDF', () => {
+    render(<Harness exam={makeExam()} />);
+    expect(screen.getByRole('button', { name: 'Print signed report' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Email signed report as ZIP' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mark as reviewed' })).toBeTruthy();
+  });
+
+  it('does not offer Mark as reviewed for an already reviewed test', () => {
+    render(<Harness exam={makeExam({ status: 'reviewed' })} />);
+    expect(screen.queryByRole('button', { name: 'Mark as reviewed' })).toBeNull();
+  });
+
+  it('lets viewers print only', () => {
+    render(<Harness exam={makeExam()} canEdit={false} />);
+    expect(screen.getByRole('button', { name: 'Print signed report' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Email signed report as ZIP' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mark as reviewed' })).toBeNull();
+  });
+
+  it('offers Recreate PDF instead when the server already cleared the blob reference', () => {
+    render(<Harness exam={makeExam({ pdfBlobName: undefined })} />);
+    expect(screen.getByRole('button', { name: 'Recreate PDF' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Print signed report' })).toBeNull();
+  });
+
+  it('switches to Recreate PDF with an info message when printing hits a 410', async () => {
+    examinationServiceMock.getPapPdf.mockRejectedValue(gone());
+    render(<Harness exam={makeExam()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Print signed report' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Recreate PDF' })).toBeTruthy());
+    expect(screen.getByTestId('info').textContent).toContain('no longer available');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('recreates the PDF through the service', async () => {
+    examinationServiceMock.recreatePapPdf.mockResolvedValue(undefined);
+    render(<Harness exam={makeExam({ pdfBlobName: undefined })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Recreate PDF' }));
+    await waitFor(() => expect(examinationServiceMock.recreatePapPdf).toHaveBeenCalledWith('exam-1'));
+  });
+
+  it('marks the test as reviewed and shows conflicts as errors', async () => {
+    const exam = makeExam();
+    examinationServiceMock.markPapReviewed.mockRejectedValue(
+      Object.assign(new Error('modified by another user'), { isConcurrencyConflict: true })
+    );
+    render(<Harness exam={exam} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark as reviewed' }));
+    await waitFor(() => expect(examinationServiceMock.markPapReviewed).toHaveBeenCalledWith(exam));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('modified by another user'));
+  });
+});

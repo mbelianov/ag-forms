@@ -511,6 +511,8 @@ Cookie: session_token=<signed-token>
 
 **Query Parameters:**
 - `patient_id` (optional): Filter by patient
+- `examination_type` (optional): Filter by type key (`ultrasound_prenatal`, `pap_test`, …); unknown values return `400`
+- `is_signed` (optional): `true` or `false`; only valid together with `examination_type=pap_test`, otherwise `400`
 - `status` (optional): Filter by status
 - `from_date` (optional): Filter from date (`YYYY-MM-DD`)
 - `to_date` (optional): Filter to date (`YYYY-MM-DD`)
@@ -868,6 +870,106 @@ Content-Type: application/json
 Raw SMTP responses, host names and credentials are never returned to the client.
 
 **Audit:** `EXAMINATION_EMAIL_SENT` (`examinationId`, `patientId`, `examinationStatus`, `recipientEmail`, `patientProfileEmail`, `recipientOverridden`, `fromEmail`, `pdfSizeKB`, `deliveryStatus`) and `EXAMINATION_EMAIL_FAILED` (`examinationId`, `recipientEmail`, `failureCode`). Neither contains the PDF, the message or any secret.
+
+### PAP test (`examination_type = pap_test`) endpoints
+
+A PAP (Bethesda cytology) test is a regular examination with `examination_type: "pap_test"`, exactly one fetus entry and the cytology data under `fetuses[0].pap`. It uses the same create/read/update/list endpoints as any examination (ETag in the request body, soft delete). Deleting a `pap_test` examination is **admin-only**. The following fields are **server-controlled** and are never taken from a client request: `isSigned`, `signedBy`, `signedByName`, `signedAt`, `signatureProvider`, `pdfBlobName`, `pdfSha256`. `pdfBlobName` is never returned to clients.
+
+The PDF is rendered on the server from the stored data at signing time. Only `completed` examinations can be signed. Signing is **not** a status: `status` stays `draft | completed | reviewed` and signing is tracked by `isSigned`. There is currently no read-only locking: a completed or signed examination can still be edited through `PUT /examinations/:id`, and such an edit does not change an already stored PDF.
+
+#### POST /examinations/:id/sign
+
+Signs a `completed`, unsigned `pap_test` examination: renders the PDF on the server, signs it through the configured QES provider, stores it in blob storage and sets the signer fields on the examination. Roles: `doctor`, `admin`. No request body.
+
+**Response (200 OK):** `data` = `{ message, isSigned: true, signedBy, signedByName, signedAt, signatureProvider, pdfSha256, examinationId }`. The call is **idempotent**: signing an already signed examination returns the stored sign fields with `message: "Examination already signed"` and does not sign again.
+
+| Status | Meaning |
+|---|---|
+| 400 | Not a `pap_test` examination, or status is not `completed` |
+| 401 / 403 | Not authenticated / role is not `doctor` or `admin` |
+| 404 | Examination not found |
+| 409 | The examination was signed concurrently (optimistic-concurrency conflict); reload it |
+| 410 | Examination is deleted |
+| 500 | Signing provider is not configured |
+| 502 | Signing provider unavailable or rejected the request; the examination stays `completed` and unsigned |
+| 503 | PDF could not be stored |
+
+**Audit:** `PAP_SIGN_SUCCESS` and `PAP_SIGN_FAILED` (failure reason code only).
+
+#### GET /examinations/:id/pdf
+
+Downloads the stored signed PDF. Roles: `doctor`, `admin`, `viewer`.
+
+**Response (200 OK):** binary body, **not** the JSON envelope. Headers: `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="{mrn}_{examDate}.pdf"`, `Content-Length`, plus the CORS headers.
+
+| Status | Meaning |
+|---|---|
+| 401 / 403 | Not authenticated / role not allowed |
+| 404 | Examination not found, deleted, not a `pap_test`, or not signed |
+| 410 | The signed PDF is no longer in blob storage. The server clears the stale blob reference (`pdfBlobName`, `pdfSha256`) so the UI offers recreation |
+
+**Audit:** `PAP_PDF_DOWNLOADED`; `PAP_BLOB_MISSING_DETECTED` when `410` is returned.
+
+#### POST /examinations/:id/pdf
+
+Recreates the signed PDF of an already signed `pap_test` (for example after the blob was removed by the retention policy). Roles: `doctor`, `admin`. No request body. If the stored PDF is still readable it is returned unchanged; otherwise a new PDF is rendered from the stored data, signed again, stored, the signer fields are updated to the recreating user, and the PDF carries a "recreated" notice. Examination data and status do not change.
+
+**Response (200 OK):** binary PDF, same headers as `GET /examinations/:id/pdf`.
+
+| Status | Meaning |
+|---|---|
+| 400 | Examination has not been signed |
+| 401 / 403 | Not authenticated / role not allowed |
+| 404 | Examination not found, deleted, or not a `pap_test` |
+| 409 | Recreation conflicted with another operation; retry |
+| 500 | Signing provider is not configured |
+| 502 | Signing provider unavailable |
+| 503 | The recreated PDF could not be read back |
+
+**Audit:** `PAP_PDF_RECREATED` (previous and new signer, new PDF hash).
+
+#### POST /examinations/:id/email-report-zip
+
+Sends the stored signed PDF, inside a ZIP archive, from the **calling doctor's own mailbox** (see [email provider endpoints](#email-provider-endpoints)). Roles: `doctor`, `admin`. The existing `POST /examinations/:id/email-report` is unchanged and is not used for PAP tests.
+
+```json
+{
+  "recipient_email": "other.address@example.com",
+  "subject": "PAP test report — 2026-06-12",
+  "message": "Please find the report attached.",
+  "encrypt_zip": true,
+  "zip_password": "at-least-8-characters"
+}
+```
+
+| Field | Required | Rule |
+|---|---|---|
+| `recipient_email` | no | Same rules as `email-report`; override for this send only. When absent the patient's profile email is used. |
+| `subject` | no | Max 200, no line breaks. Default: `PAP test report — {YYYY-MM-DD}`. |
+| `message` | no | Max 2000, plain text. The doctor's footer (or the default footer) is appended, followed by a note that the attachment is a ZIP. |
+| `encrypt_zip` | yes | Must be a real JSON boolean (strings are rejected). `true` produces an **AES-256** (WinZip AES) encrypted ZIP; `false` a plain ZIP. |
+| `zip_password` | if `encrypt_zip` is `true` | At least 8 characters. Used only to build the archive; never stored, logged or audited. Must be communicated to the recipient through a separate channel. |
+
+The ZIP contains one entry, `{mrn}_{examDate}.pdf`. The attachment (PDF and ZIP) is limited to 10 MB. Windows Explorer cannot open AES-encrypted ZIPs; recipients need an AES-capable tool (7-Zip, WinRAR); the message body says so.
+
+**Response (202 Accepted):** `data` = `{ message, recipient_email, delivery_status: "accepted", recipient_overridden, zip_encrypted }`. `accepted` means the provider's SMTP server accepted the message, not that it was delivered. After acceptance the server sets the examination status to `reviewed` (best effort; a failure there does not change the response).
+
+| Status | `error.code` | Meaning |
+|---|---|---|
+| 400 | `ERROR` | Validation failed (`encrypt_zip` not a boolean, short password, bad recipient/subject/message) |
+| 401 / 403 | `ERROR` | Not authenticated / role not allowed |
+| 404 | `ERROR` | Examination or patient not found or deleted |
+| 409 | `EMAIL_PROVIDER_NOT_CONFIGURED` | The caller has no saved email provider |
+| 410 | `ERROR` | The signed PDF is no longer available; the stale reference is cleared. Recreate the PDF first |
+| 422 | `ERROR` | Examination is not a `pap_test` or is unsigned; no recipient email available; attachment over 10 MB |
+| 500 | `ERROR` | Email settings temporarily unavailable |
+| 502 | `EMAIL_AUTH_FAILED` / `EMAIL_CONNECTION_FAILED` / `EMAIL_REJECTED` | Same meaning as for `email-report` |
+
+**Audit:** `PAP_ZIP_EMAIL_SENT` (`examinationId`, `patientId`, `recipientEmail`, `recipientOverridden`, `zipEncrypted`, `pdfSizeKB`, `deliveryStatus`) and, when the status changes, `PAP_STATUS_REVIEWED` (trigger `automatic_email`). Neither contains the ZIP password, the PDF or the message.
+
+#### Marking a PAP test as reviewed manually
+
+Use the regular `PUT /examinations/:id` with `status: "reviewed"` and the `etag` in the body. No additional status-transition rules apply.
 
 ---
 

@@ -14,16 +14,20 @@ import { Edit, ArrowLeft, TrashCan } from '@carbon/icons-react';
 import { examinationService } from '../../services/examinationService';
 import PageLoader from '../../components/PageLoader';
 import ErrorMessage from '../../components/ErrorMessage';
-import { getStatusTag } from '../../utils/statusHelpers';
+import { getStatusTag, getSignedTag } from '../../utils/statusHelpers';
 import { calcEDD } from '../../utils/calculations';
 import PrintButton from '../../reports/PrintButton';
 import EmailReportButton from '../../reports/EmailReportButton';
+import { usePapReport } from '../../hooks/usePapReport';
 import { useAuth } from '../../contexts/AuthContext';
 import { useAutoNotification } from '../../utils/useAutoNotification';
 import { formatDateTime, formatPlainDate } from '../../utils/formatters';
 import { getExamTypeLabel } from '../../constants/examinationTypes';
 import type { Examination } from '../../types';
 import ExaminationSections from './ExaminationSections';
+import PapExaminationDetail from './PapExaminationDetail';
+import PapReportActions from './PapReportActions';
+import PapEmailModal from './PapEmailModal';
 
 // Sub-Task 1: Tile section title style — ALL CAPS, 0.875rem, weight 600, #161616
 const tileTitleStyle: React.CSSProperties = {
@@ -53,6 +57,9 @@ export default function ExaminationDetailPage() {
   useAutoNotification(deleteSuccess ? 'done' : null, clearDeleteSuccess);
 
   const canEdit = user?.role === 'admin' || user?.role === 'doctor';
+  const isPap = examination?.examinationType === 'pap_test';
+  // D1: PAP tests can be deleted by admins only.
+  const canDelete = canEdit && (!isPap || user?.role === 'admin');
 
   const loadExamination = useCallback(async () => {
     if (!id) {
@@ -78,6 +85,18 @@ export default function ExaminationDetailPage() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadExamination();
   }, [loadExamination]);
+
+  /** Reload after a report action without replacing the page by the loader. */
+  const refreshExamination = useCallback(async () => {
+    if (!id) return;
+    try {
+      setExamination(await examinationService.getExamination(id));
+    } catch (err) {
+      console.error('[ExaminationDetail] Failed to refresh examination:', err);
+    }
+  }, [id]);
+
+  const papReport = usePapReport(isPap ? examination : null, canEdit, refreshExamination);
 
   const handleEdit = () => {
     navigate(`/examinations/${id}/edit`);
@@ -121,7 +140,7 @@ export default function ExaminationDetailPage() {
   };
 
   if (isLoading) {
-    return <PageLoader description="Loading ultrasound prenatal exam details..." />;
+    return <PageLoader description="Loading examination details..." />;
   }
 
   if (error || !examination) {
@@ -137,7 +156,7 @@ export default function ExaminationDetailPage() {
           onClick={handleBackToExaminations}
           style={{ marginTop: '1rem' }}
         >
-          Back to Ultrasound Prenatal Exams
+          Back to Examinations
         </Button>
       </div>
     );
@@ -188,7 +207,7 @@ export default function ExaminationDetailPage() {
         {deleteSuccess && (
           <InlineNotification
             kind="success"
-            title="Ultrasound Prenatal Exam deleted"
+            title="Examination deleted"
             subtitle="Redirecting…"
             lowContrast
             hideCloseButton
@@ -201,6 +220,25 @@ export default function ExaminationDetailPage() {
             subtitle={deleteError}
             lowContrast
             onCloseButtonClick={() => setDeleteError(null)}
+          />
+        )}
+
+        {isPap && papReport.error && (
+          <InlineNotification
+            kind="error"
+            title="Action failed"
+            subtitle={papReport.error}
+            lowContrast
+            onCloseButtonClick={papReport.dismissError}
+          />
+        )}
+        {isPap && papReport.info && (
+          <InlineNotification
+            kind="info"
+            title="PDF not available"
+            subtitle={papReport.info}
+            lowContrast
+            onCloseButtonClick={papReport.dismissInfo}
           />
         )}
 
@@ -224,9 +262,13 @@ export default function ExaminationDetailPage() {
             >
               Back to Patient
             </Button>
-            <PrintButton examination={examination} />
+            {/* pap_test print/email use the stored signed PDF — not the client-side jspdf flow */}
+            {isPap && (
+              <PapReportActions report={papReport} canEdit={canEdit} status={examination.status} />
+            )}
+            {!isPap && <PrintButton examination={examination} />}
             {/* TASK-021: Email report — admin/doctor only */}
-            {canEdit && <EmailReportButton examination={examination} />}
+            {!isPap && canEdit && <EmailReportButton examination={examination} />}
             {/* TASK-010: Edit visible only to admin/doctor */}
             {canEdit && (
               <Button
@@ -238,8 +280,8 @@ export default function ExaminationDetailPage() {
                 Edit
               </Button>
             )}
-            {/* TASK-006: Delete — admin/doctor only */}
-            {canEdit && (
+            {/* TASK-006: Delete — admin/doctor (pap_test: admin only) */}
+            {canDelete && (
               <Button
                 kind="danger"
                 renderIcon={TrashCan}
@@ -280,10 +322,15 @@ export default function ExaminationDetailPage() {
             <div>
               <div style={{ fontSize: '0.875rem', color: '#525252', marginBottom: '0.5rem' }}>Status</div>
               {getStatusTag(examination.status)}
+              {isPap && <span style={{ marginLeft: '0.5rem' }}>{getSignedTag(examination.isSigned)}</span>}
             </div>
           </div>
         </Tile>
 
+        {isPap ? (
+          <PapExaminationDetail examination={examination} />
+        ) : (
+          <>
         {/* Tile 2 — Patient Information */}
         <Tile>
           <div style={tileTitleStyle}>Patient Information</div>
@@ -360,6 +407,8 @@ export default function ExaminationDetailPage() {
             {examination.data?.comments || '—'}
           </div>
         </Tile>
+          </>
+        )}
 
         {/* Tile 7 — Metadata */}
         <Tile>
@@ -379,14 +428,17 @@ export default function ExaminationDetailPage() {
           <Button kind="secondary" renderIcon={ArrowLeft} onClick={handleBackToPatient}>
             Back to Patient
           </Button>
-          <PrintButton examination={examination} />
-          {canEdit && <EmailReportButton examination={examination} />}
+          {isPap && (
+            <PapReportActions report={papReport} canEdit={canEdit} status={examination.status} />
+          )}
+          {!isPap && <PrintButton examination={examination} />}
+          {!isPap && canEdit && <EmailReportButton examination={examination} />}
           {canEdit && (
             <Button kind="primary" renderIcon={Edit} onClick={handleEdit}>
               Edit
             </Button>
           )}
-          {canEdit && (
+          {canDelete && (
             <Button kind="danger" renderIcon={TrashCan} onClick={handleDeleteClick}>
               Delete
             </Button>
@@ -394,11 +446,21 @@ export default function ExaminationDetailPage() {
         </Stack>
       </Stack>
 
+      {isPap && canEdit && (
+        <PapEmailModal
+          examination={examination}
+          open={papReport.emailOpen}
+          onClose={papReport.closeEmail}
+          onSent={papReport.refresh}
+          onPdfGone={papReport.reportPdfGone}
+        />
+      )}
+
       {/* Delete confirmation modal */}
       <Modal
         open={isDeleteModalOpen}
         danger
-        modalHeading="Delete Ultrasound Prenatal Exam"
+        modalHeading="Delete Examination"
         primaryButtonText={isDeleting ? 'Deleting…' : 'Delete'}
         secondaryButtonText="Cancel"
         primaryButtonDisabled={isDeleting}
@@ -407,7 +469,7 @@ export default function ExaminationDetailPage() {
         onSecondarySubmit={handleDeleteCancel}
       >
         <p>
-          Are you sure you want to delete the ultrasound prenatal test for{' '}
+          Are you sure you want to delete the {examTypeLabel.toLowerCase()} for{' '}
           <strong>{examination.patientName}</strong> dated{' '}
           <strong>{formatPlainDate(examination.examDate)}</strong>?
         </p>

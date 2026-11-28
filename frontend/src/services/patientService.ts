@@ -1,7 +1,9 @@
 import api from './api';
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from '../utils/networkError';
 import type { Patient, CreatePatientRequest, UpdatePatientRequest, PatientsListResponse, PatientCountResponse } from '../types';
 
 function extractMessage(err: unknown, fallback: string): string {
+  if (isNetworkError(err)) return NETWORK_ERROR_MESSAGE;
   if (err && typeof err === 'object' && 'response' in err) {
     const r = (err as {
       response?: {

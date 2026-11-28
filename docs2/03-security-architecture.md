@@ -413,6 +413,7 @@ Recommended assignments:
 
 The application must:
 - Return only fields required by the client
+- Never return blob storage paths (`pdfBlobName`) to clients
 - Avoid exposing password metadata or internal storage pointers
 - Avoid returning audit internals to non-admin users
 - Avoid embedding sensitive data in URLs
@@ -424,6 +425,7 @@ Audit logging is mandatory for:
 - User creation and deactivation
 - Patient create/update/delete
 - Examination create/update/delete
+- PAP test sign, signed-PDF download, PDF recreation, ZIP email, status change to `reviewed`, missing-blob detection and blob deletion (`PAP_SIGN_SUCCESS`, `PAP_SIGN_FAILED`, `PAP_PDF_DOWNLOADED`, `PAP_PDF_RECREATED`, `PAP_ZIP_EMAIL_SENT`, `PAP_STATUS_REVIEWED`, `PAP_BLOB_MISSING_DETECTED`, `PAP_BLOB_DELETED`, `PAP_BLOB_DELETE_FAILED`). These events carry identifiers and reason codes only: no PDF content, no ZIP password and no raw signing-provider message
 - Client-side PDF generation requests
 - Report email delivery requests
 - Administrative access to audit data
@@ -535,6 +537,14 @@ The frontend should enforce:
 - Referrer-Policy
 
 These headers should be configured through Azure Static Web Apps or edge configuration.
+
+### Signed PAP reports (QES, PDF storage, ZIP)
+
+- **Signing provider abstraction:** PAP tests are signed through a provider selected by `QES_PROVIDER`. Only the `mock` provider exists; it is a development stand-in and **not** a qualified electronic signature. A real provider must implement the same interface (`sign`) and report failures only as typed errors; raw provider messages are never returned to clients or audited, and a provider failure leaves the examination `completed` and unsigned (`502`). An unset `QES_PROVIDER` defaults to `mock`; an unknown value returns `500` without details. The mock provider embeds the marker "TEST SIGNATURE – NOT LEGALLY VALID" in the PDF.
+- **Server-side authority:** the signer identity (`signedBy`, `signedByName`, `signedAt`, `signatureProvider`) and the PDF hash are set only by the server from the authenticated user; `isSigned`, the signer fields, `pdfBlobName` and `pdfSha256` are never accepted from a client. Sign and recreate require the `doctor` or `admin` role; PDF download additionally allows `viewer`. Deleting a `pap_test` is admin-only.
+- **Stored PDF:** the signed PDF is stored in the private `pap-pdfs` container, protected by storage-account encryption at rest and by the application's authorization checks. It is not additionally encrypted at the application level, and it is only streamed to authenticated, authorized callers through the API (no public or SAS URLs).
+- **ZIP at send time:** the e-mailed copy is a ZIP built in memory; by default it is AES-256 (WinZip AES) encrypted with a password supplied in the request (minimum 8 characters; the web client prefills the patient's birth date as `DDMMYYYY`, which the doctor can change). A birth-date password is guessable by anyone who knows the patient, so it protects against accidental exposure, not against a targeted attacker. The password is used only to build the archive and is never stored, logged or audited; it must be given to the recipient through a separate channel. A plain ZIP is possible only when `encrypt_zip` is explicitly `false`. The ZIP is sent from the doctor's own mailbox, so it is not under the control of the application after SMTP acceptance.
+- **Offline client (PWA):** the service worker precaches the application shell only. It has no runtime caching, never caches `/api/*` responses or any patient data, and `/api/*` is excluded from the navigation fallback. Logout clears the client-side state used by the PAP pages. `/sw.js` is served with `Cache-Control: no-cache` and the same security headers and CSP as the rest of the site (`script-src 'self'`; the service-worker registration script is served from the same origin).
 
 ### CORS Configuration
 

@@ -1,6 +1,8 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import './App.css';
 import { AuthProvider } from './contexts/AuthContext';
+import { BulkSignProvider } from './contexts/BulkSignContext';
+import BulkSignProgress from './features/examinations/BulkSignProgress';
 import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -14,6 +16,7 @@ import ExaminationsPage from './features/examinations/ExaminationsPage';
 import CreateExaminationPage from './features/examinations/CreateExaminationPage';
 import ExaminationDetailPage from './features/examinations/ExaminationDetailPage';
 import EditExaminationPage from './features/examinations/EditExaminationPage';
+import PapDraftsPage from './features/examinations/PapDraftsPage';
 import ChangePasswordPage from './features/auth/ChangePasswordPage';
 import EmailSettingsPage from './features/profile/EmailSettingsPage';
 import UsersPage from './features/users/UsersPage';
@@ -25,9 +28,11 @@ function App() {
   return (
     <Router>
       <AuthProvider>
-        <ErrorBoundary>
-          <AppRoutes />
-        </ErrorBoundary>
+        <BulkSignProvider>
+          <ErrorBoundary>
+            <AppRoutes />
+          </ErrorBoundary>
+        </BulkSignProvider>
       </AuthProvider>
     </Router>
   );
@@ -36,6 +41,7 @@ function App() {
 function AppRoutes() {
   return (
     <Layout>
+      <BulkSignProgress />
       <Routes>
         {/* Public route */}
         <Route path="/login" element={<LoginPage />} />
@@ -94,6 +100,15 @@ function AppRoutes() {
           element={
             <ProtectedRoute>
               <CreateExaminationPage />
+            </ProtectedRoute>
+          }
+        />
+        {/* T11: draft PAP tests list — doctor and admin only (declared before /examinations/:id) */}
+        <Route
+          path="/examinations/pap-drafts"
+          element={
+            <ProtectedRoute allowedRoles={['doctor', 'admin']}>
+              <PapDraftsPage />
             </ProtectedRoute>
           }
         />

@@ -52,7 +52,8 @@ export function AuthProvider({ children }: AuthProviderProps) {
     } catch (err) {
       console.error('Logout error:', err);
     } finally {
-      // Always clear user state and redirect to login
+      // Always clear user state and redirect to login (Story 11 AC6: no client-side leftovers)
+      sessionStorage.removeItem('papDraftSearchMode');
       setUser(null);
       navigate('/login');
     }

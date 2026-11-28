@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { Breadcrumb, BreadcrumbItem, InlineNotification, Button } from '@carbon/react';
 import { ArrowLeft } from '@carbon/icons-react';
 import ExaminationForm from './ExaminationForm';
+import PapExaminationForm from './PapExaminationForm';
 import { examinationService } from '../../services/examinationService';
 import { patientService } from '../../services/patientService';
 import PageLoader from '../../components/PageLoader';
@@ -129,13 +130,24 @@ export default function EditExaminationPage() {
         />
       )}
 
-      <ExaminationForm
-        examination={examination}
-        patients={patients}
-        onSubmit={handleSubmit}
-        onCancel={handleCancel}
-        isEdit={true}
-      />
+      {examination.examinationType === 'pap_test' ? (
+        <PapExaminationForm
+          examination={examination}
+          patients={patients}
+          onSubmit={handleSubmit}
+          onCancel={handleCancel}
+          onReload={loadData}
+          isEdit={true}
+        />
+      ) : (
+        <ExaminationForm
+          examination={examination}
+          patients={patients}
+          onSubmit={handleSubmit}
+          onCancel={handleCancel}
+          isEdit={true}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import api, { getApiErrorCode } from './api';
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from '../utils/networkError';
 import type {
   EmailProviderSettings,
   SaveEmailProviderRequest,
@@ -14,6 +15,7 @@ export type EmailProviderServiceError = Error & {
 };
 
 function extractMessage(err: unknown, fallback: string): string {
+  if (isNetworkError(err)) return NETWORK_ERROR_MESSAGE;
   if (err && typeof err === 'object' && 'response' in err) {
     const r = (err as {
       response?: {

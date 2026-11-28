@@ -83,6 +83,9 @@ export async function createExamination(request: HttpRequest, context: Invocatio
         // ST-03: Serialize the entire data blob in one call — no per-field serialization
         const dataStr = serializeExaminationData(data);
 
+        // T2: pap_test always starts unsigned; sign fields are server-controlled only
+        const isPapTest = examinationType === 'pap_test';
+
         // Create primary examination entity (for patient's exam list)
         const primaryExamEntity: Examination & { updatedBy: string; patientNameLower: string } = {
             partitionKey: `PATIENT_${patientId}`,
@@ -101,6 +104,7 @@ export async function createExamination(request: HttpRequest, context: Invocatio
             notes: notes || undefined,
             data: dataStr as any,
             patientAgeAtExam: resolvedPatientAge,
+            ...(isPapTest ? { isSigned: false } : {}), // T2: server-set, never from client
             createdAt: now,
             updatedAt: now,
             createdBy: user.userId,
@@ -129,6 +133,7 @@ export async function createExamination(request: HttpRequest, context: Invocatio
             data: dataStr as any,
             patientAgeAtExam: resolvedPatientAge,
             primaryRowKey, // ST-02: enables O(1) primary entity lookup on update
+            ...(isPapTest ? { isSigned: false } : {}), // T2: server-set, never from client
             createdAt: now,
             updatedAt: now,
             createdBy: user.userId,

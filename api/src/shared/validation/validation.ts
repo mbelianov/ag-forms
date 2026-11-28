@@ -6,6 +6,12 @@
 import * as Joi from 'joi';
 import { ValidationResult } from '../../types';
 import { EXAM_TYPE_KEYS } from '../../constants/examinationTypes';
+import {
+    PAP_SPECIMEN_ADEQUACY,
+    PAP_GENERAL_CATEGORIZATION,
+    PAP_BETHESDA_INTERPRETATION,
+    PAP_MATERIAL_SOURCE
+} from '../../constants/papTestOptions';
 
 const GA_REGEX = /^(\d{1,2}w\s?\d{1}d|\d{1,2}с\s?\d{1}д)$/;
 
@@ -179,6 +185,22 @@ const gaFromBiometrySchema = Joi.object({
 }).optional();
 
 /**
+ * PAP cytology sub-schema — lives at fetuses[0].pap for pap_test examinations (T1/D3).
+ * T2: Joi allowlist validation on controlled fields; all fields remain optional so draft
+ * saves can be partial. Completion rules (required-when-Satisfactory) are enforced by
+ * validatePapTestCompletion(), called after the base Joi schema passes.
+ */
+const papTestDataSchema = Joi.object({
+    materialSource:         Joi.string().valid(...PAP_MATERIAL_SOURCE).optional().allow(''),
+    clinicalDiagnosis:      Joi.string().max(1000).optional().allow(''),
+    specimenAdequacy:       Joi.string().valid(...PAP_SPECIMEN_ADEQUACY).optional().allow(''),
+    generalCategorization:  Joi.string().valid(...PAP_GENERAL_CATEGORIZATION).optional().allow(''),
+    bethesdaInterpretation: Joi.string().valid(...PAP_BETHESDA_INTERPRETATION).optional().allow(''),
+    recommendation:         Joi.string().max(1000).optional().allow(''),
+    microscopicDescription: Joi.string().max(5000).optional().allow('')
+}).optional();
+
+/**
  * Fetus section sub-schema — one entry per fetus in data.fetuses[].
  */
 const fetusSectionSchema = Joi.object({
@@ -188,7 +210,8 @@ const fetusSectionSchema = Joi.object({
     doppler:   Joi.array().items(observableSchema).optional(),
     ultrasoundFindings: Joi.object().pattern(Joi.string(), Joi.string().allow('')).optional(),
     anatomy:   Joi.object().optional(),
-    markers:   Joi.object().optional()
+    markers:   Joi.object().optional(),
+    pap:       papTestDataSchema    // pap_test only (T1/D3)
 }).optional();
 
 /**
@@ -320,6 +343,65 @@ export const validatePatient = (data: any): ValidationResult => {
 };
 
 /**
+ * T2: PAP test structural and completion rules — called after the base Joi schema passes.
+ *
+ * Structural rules (always enforced for pap_test, regardless of status):
+ *   - data.fetuses must have exactly one entry (D3).
+ *   - Other exam types must not carry a fetuses[0].pap object.
+ *
+ * Completion rules (only when status === 'completed'):
+ *   - specimenAdequacy is required.
+ *   - If specimenAdequacy is 'Satisfactory': generalCategorization and bethesdaInterpretation required.
+ *   - If specimenAdequacy is 'Unsatisfactory': notes must be non-empty.
+ *
+ * @param data - Already base-validated examination payload
+ * @returns errors array; empty means valid
+ */
+function validatePapTestRules(data: any): string[] {
+    const errors: string[] = [];
+    const examinationType: string | undefined = data.examinationType;
+    const status: string = data.status;
+    const fetuses: any[] | undefined = data.data?.fetuses;
+
+    if (examinationType === 'pap_test') {
+        // D3: exactly one fetus
+        if (fetuses !== undefined && fetuses.length !== 1) {
+            errors.push('pap_test examinations must have exactly one fetus entry');
+        }
+        // Completion rules
+        if (status === 'completed') {
+            const pap = fetuses?.[0]?.pap;
+            const specimenAdequacy: string | undefined = pap?.specimenAdequacy;
+            if (!specimenAdequacy) {
+                errors.push('Specimen adequacy is required when completing a PAP test');
+            } else if (specimenAdequacy === 'Satisfactory') {
+                if (!pap?.generalCategorization) {
+                    errors.push('General categorization is required when specimen is Satisfactory');
+                }
+                if (!pap?.bethesdaInterpretation) {
+                    errors.push('Bethesda interpretation is required when specimen is Satisfactory');
+                }
+            } else if (specimenAdequacy === 'Unsatisfactory') {
+                if (!data.notes || !String(data.notes).trim()) {
+                    errors.push('Notes are required when specimen is Unsatisfactory');
+                }
+            }
+        }
+    } else {
+        // Non-pap_test: reject pap object on any fetus
+        if (fetuses) {
+            for (let i = 0; i < fetuses.length; i++) {
+                if (fetuses[i]?.pap !== undefined) {
+                    errors.push(`PAP cytology data is not allowed on examinationType "${examinationType || 'prenatal'}"`);
+                    break; // one error is sufficient
+                }
+            }
+        }
+    }
+    return errors;
+}
+
+/**
  * Validate examination data
  * @param data - Examination data to validate
  * @returns ValidationResult
@@ -332,6 +414,12 @@ export const validateExamination = (data: any): ValidationResult => {
             valid: false,
             errors: result.error.details.map(detail => detail.message)
         };
+    }
+
+    // T2: PAP-specific structural and completion rules
+    const papErrors = validatePapTestRules(data);
+    if (papErrors.length > 0) {
+        return { valid: false, errors: papErrors };
     }
 
     return { valid: true, errors: [] };
@@ -551,6 +639,74 @@ export const validateEmailProvider = (data: any): ValidationResult => {
  */
 export const validateEmailReport = (data: any): ValidationResult => {
     const result = emailReportSchema.validate(data, { abortEarly: false });
+    if (result.error) {
+        return {
+            valid: false,
+            errors: result.error.details.map(detail => detail.message)
+        };
+    }
+    return { valid: true, errors: [] };
+};
+
+// ── ZIP email report schema (T7) ──────────────────────────────────────────────
+
+const emailReportZipSchema = Joi.object({
+    recipient_email: Joi.string()
+        .email({ tlds: { allow: false } })
+        .max(254)
+        .pattern(/^[^\r\n,;\s]+$/)
+        .optional()
+        .allow('', null)
+        .messages({
+            'string.email': 'Recipient email must be a valid email address',
+            'string.pattern.base': 'Only a single recipient email address is allowed without whitespace, commas, or line breaks',
+            'string.max': 'Recipient email must not exceed 254 characters'
+        }),
+    subject: Joi.string()
+        .max(200)
+        .pattern(/^[^\r\n]*$/)
+        .optional()
+        .allow('')
+        .messages({
+            'string.max': 'Subject must not exceed 200 characters',
+            'string.pattern.base': 'Subject cannot contain line breaks'
+        }),
+    message: Joi.string()
+        .max(2000)
+        .optional()
+        .allow('')
+        .messages({
+            'string.max': 'Message must not exceed 2000 characters'
+        }),
+    encrypt_zip: Joi.boolean()
+        .optional()
+        .default(true),
+    zip_password: Joi.string()
+        .min(8)
+        .max(128)
+        .when('encrypt_zip', {
+            is: true,
+            then: Joi.string().min(8).max(128).required().messages({
+                'string.min': 'ZIP password must be at least 8 characters',
+                'string.max': 'ZIP password must not exceed 128 characters',
+                'any.required': 'ZIP password is required when encrypt_zip is true'
+            }),
+            otherwise: Joi.optional().allow('', null).messages({
+                'string.min': 'ZIP password must be at least 8 characters',
+                'string.max': 'ZIP password must not exceed 128 characters'
+            })
+        })
+});
+
+/**
+ * Validate ZIP email report send request (T7)
+ * @param data - ZIP email report request data to validate
+ * @returns ValidationResult
+ */
+export const validateEmailReportZip = (data: any): ValidationResult => {
+    // convert:false — the handler reads the raw body, so strings like "false" must not be
+    // silently accepted as booleans (would misreport zipEncrypted).
+    const result = emailReportZipSchema.validate(data, { abortEarly: false, convert: false });
     if (result.error) {
         return {
             valid: false,

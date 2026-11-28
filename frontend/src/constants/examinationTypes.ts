@@ -3,6 +3,7 @@
  * ST-06: Replaced SECTION_VISIBILITY / getSectionVisibility / isFirstTrimester / isFtTwins
  *        with EXAM_TYPE_CONFIG (2 entries) carrying full ObservableTypeConfig metadata.
  *        fetusSectionCount is NOT here — it is runtime state in ExaminationFormData.
+ * T1:   Added pap_test (Bethesda PAP cytology). ExamTypeConfig.isPapTest discriminates it.
  *
  * NOTE: ObservableTypeConfig and ExamTypeConfig interfaces are defined in ../types/index.ts
  *       to avoid a circular dependency with observableRegistry.ts.
@@ -13,11 +14,12 @@ import type { ObservableTypeConfig, DopplerVesselGroup, ExamTypeConfig, MarkerTy
 // Re-export for convenience so callers can import from a single place
 export type { ObservableTypeConfig, DopplerVesselGroup, ExamTypeConfig, MarkerTypeConfig, DescriptorTypeConfig, DescriptorOption };
 
-// ── Examination type list (2 entries) ─────────────────────────────────────────
+// ── Examination type list (3 entries) ─────────────────────────────────────────
 
 export const EXAM_TYPES: ReadonlyArray<{ key: string; label: string }> = [
   { key: 'prenatal',        label: 'Prenatal' },
   { key: 'first_trimester', label: 'First Trimester' },
+  { key: 'pap_test',        label: 'PAP Test' },
 ];
 
 /** Derive the set of valid type keys. */
@@ -215,5 +217,23 @@ export const EXAM_TYPE_CONFIG: Record<string, ExamTypeConfig> = {
     ],
   },
 };
+
+// ── pap_test config ────────────────────────────────────────────────────────────
+// biometryTypes, dopplerVessels, dopplerSingle, anatomyTypes, ultrasoundFindingTypes, markerTypes
+// are all empty arrays — PAP Test does not use the fetus biometry/doppler/anatomy UI.
+// isPapTest = true signals that the form/detail/PDF should render PAP cytology sections instead.
+// D3: pap_test always has exactly one fetus; fetus-count controls are hidden.
+
+EXAM_TYPE_CONFIG['pap_test'] = {
+  label: 'PAP Test',
+  trimester: 'second',   // placeholder; PAP does not use a trimester — set to avoid type error
+  isPapTest: true,
+  biometryTypes: [],
+  dopplerVessels: [],
+  dopplerSingle: [],
+  ultrasoundFindingTypes: [],
+  anatomyTypes: [],
+  markerTypes: [],
+} as ExamTypeConfig;
 
 // Made with Bob

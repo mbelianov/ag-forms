@@ -149,4 +149,26 @@ export const internalServerErrorResponse = (
     return errorResponse(message, 500);
 };
 
+/**
+ * Create a binary (PDF) streaming response.
+ * T6 (R7): successResponse() is JSON-only; PDF streaming needs its own response path.
+ * @param buffer      - PDF bytes
+ * @param filename    - Suggested filename for Content-Disposition
+ * @param statusCode  - HTTP status code (default 200)
+ */
+export const pdfResponse = (
+    buffer: Buffer,
+    filename: string,
+    statusCode: number = 200
+): HttpResponseInit => ({
+    status: statusCode,
+    headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Length': String(buffer.length),
+        ...getCorsHeaders()
+    },
+    body: buffer
+});
+
 // Made with Bob

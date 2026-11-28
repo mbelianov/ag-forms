@@ -221,6 +221,16 @@ The PDFs use the same `AZURE_STORAGE_CONNECTION_STRING` as the tables (no separa
 
 Behaviour to expect: a new or edited policy can take up to 24 hours to take effect, and deletion can lag the nominal retention end by about a day. If the retention value is changed later, re-run the script with `-Apply` and the new `-RetentionDays`; nothing else needs updating.
 
+### Progressive web app and service worker
+
+The frontend is an installable PWA generated at build time by `vite-plugin-pwa` (output in `frontend/dist`: `sw.js`, `registerSW.js`, `manifest.webmanifest`, `icons/`). Deployment requirements:
+- Serve the build output through Static Web Apps with [`frontend/staticwebapp.config.json`](../frontend/staticwebapp.config.json) unchanged in these respects: `/sw.js` has `Cache-Control: no-cache` (so a new release is picked up), `.webmanifest` has the `application/manifest+json` MIME type, and the `navigationFallback.exclude` list contains the asset, icon, manifest and `robots.txt` paths so they are not rewritten to `index.html`.
+- The service worker precaches the application shell only. It must not cache `/api/*` or any patient data, and `/api/*` must stay in the worker's navigation-fallback denylist (`frontend/vite.config.ts`). Do not add `runtimeCaching` rules for the API.
+- The Content-Security-Policy stays `script-src 'self'`; the worker is registered through the external `/registerSW.js`, so no inline script is needed.
+- The service worker works only over HTTPS (or `localhost`). Updates are applied automatically (`registerType: 'autoUpdate'`); users get the new version on the next load after the worker has updated.
+- `robots.txt` disallows indexing on purpose.
+- `vite-plugin-pwa` pulls in `workbox-build`, whose `glob` dependency is pinned to a patched version through `overrides` in `frontend/package.json`. Keep that override until `workbox-build` ships a fixed dependency, and check `npm audit` (including `--omit=dev`) before each release.
+
 ### Initial Data Setup
 
 Initial setup tasks:
@@ -269,8 +279,13 @@ EMAIL_CREDENTIALS_ENCRYPTION_KEY=<64-hex-chars-generate-with-node-crypto-randomB
 # Optional, only during key rotation:
 # EMAIL_CREDENTIALS_ENCRYPTION_KEY_PREVIOUS=<old-64-hex-key>
 
-# QES provider for PAP signing. Only 'mock' is supported in this iteration (default).
+# QES provider for PAP signing. Only 'mock' exists (default); it is NOT a qualified signature.
 QES_PROVIDER=mock
+# Mock-provider failure injection for testing only; never set in production.
+# QES_MOCK_OFFLINE=1      # every sign call fails as "provider unavailable" (502)
+# QES_MOCK_TIMEOUT=1      # every sign call times out (502)
+# QES_MOCK_REJECTED=1     # every sign call is rejected (502)
+# QES_MOCK_LATENCY_MS=0   # artificial delay per sign call in milliseconds
 
 TOKEN_EXPIRATION_HOURS=8
 PASSWORD_HASH_ALGORITHM=argon2id

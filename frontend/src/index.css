@@ -17,7 +17,7 @@
 
   font: 18px/145% var(--sans);
   letter-spacing: 0.18px;
-  color-scheme: light dark;
+  color-scheme: light;
   color: var(--text);
   background: var(--bg);
   font-synthesis: none;
@@ -27,26 +27,6 @@
 
   @media (max-width: 1024px) {
     font-size: 16px;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
   }
 }
 
@@ -118,3 +98,54 @@ code {
   text-align: left;
 }
 
+
+/* -- Phone layouts (Story 11 AC2): touch targets, page padding, stacked grids ------------- */
+@media (max-width: 671px) {
+  .cds--content {
+    padding: 0.5rem;
+  }
+
+  /* Pages set 2rem inline padding; on a phone that wastes a quarter of the width. */
+  .cds--content div[style*='padding: 2rem'] {
+    padding: 0.75rem !important;
+  }
+
+  /* Inline multi-column grids collapse to one column. */
+  .cds--content div[style*='grid-template-columns'] {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Touch targets of at least 44 px. */
+  .cds--content .cds--btn,
+  .cds--content .cds--text-input,
+  .cds--content .cds--select-input,
+  .cds--content .cds--dropdown,
+  .cds--content .cds--date-picker-input__wrapper input {
+    min-height: 2.75rem;
+  }
+  .cds--content .cds--btn--sm,
+  .cds--content .cds--btn--icon-only {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+  .cds--content .cds--checkbox-label,
+  .cds--content .cds--radio-button__label {
+    min-height: 2.75rem;
+    align-items: center;
+  }
+
+  /* Wide tables scroll inside their container instead of widening the page. */
+  .cds--data-table-content {
+    overflow-x: auto;
+  }
+
+  /* Secondary columns hidden so MRN, patient name and date stay readable. */
+  .pap-hide-sm {
+    display: none;
+  }
+
+  h1 {
+    font-size: 28px;
+    margin: 12px 0;
+  }
+}

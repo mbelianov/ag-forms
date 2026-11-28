@@ -502,4 +502,270 @@ export const logEmailProviderTest = async (
     );
 };
 
+// ── PAP Test audit events (T9 / Story 13) ─────────────────────────────────────
+
+/**
+ * Log a PAP test signing attempt (success or failure).
+ * T9: PAP_SIGN_SUCCESS / PAP_SIGN_FAILED
+ * Never logs the signatureEnvelope or any PHI beyond identifiers.
+ * @param userId - User ID of the signer
+ * @param username - Username of the signer
+ * @param details - Signing metadata
+ */
+export const logPapSignAttempt = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+        success: boolean;
+        failureReason?: string;      // reason code only — no provider message
+        providerDurationMs?: number; // QES provider call duration (no PHI)
+        totalDurationMs?: number;    // total request duration
+        signatureProvider: string;
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        details.success ? 'PAP_SIGN_SUCCESS' : 'PAP_SIGN_FAILED',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn,
+            ...(details.success ? {} : { failureReason: details.failureReason }),
+            providerDurationMs: details.providerDurationMs,
+            totalDurationMs: details.totalDurationMs,
+            signatureProvider: details.signatureProvider
+        },
+        username
+    );
+};
+
+/**
+ * Log a PAP PDF recreation event.
+ * T9: PAP_PDF_RECREATED
+ * Records previous and new signer to support audit trail continuity.
+ * @param userId - User ID who triggered the recreate
+ * @param username - Username of the recreating user
+ * @param details - Recreate metadata
+ */
+export const logPapPdfRecreated = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+        previousSignedBy?: string;   // userId of original signer (if known)
+        previousSignedByName?: string;
+        newPdfSha256: string;
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        'PAP_PDF_RECREATED',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn,
+            previousSignedBy: details.previousSignedBy,
+            previousSignedByName: details.previousSignedByName,
+            newPdfSha256: details.newPdfSha256
+        },
+        username
+    );
+};
+
+/**
+ * Log a PAP PDF download / print event.
+ * T9: PAP_PDF_DOWNLOADED
+ * @param userId - User ID who downloaded/printed the PDF
+ * @param username - Username
+ * @param details - Download metadata
+ */
+export const logPapPdfDownloaded = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        'PAP_PDF_DOWNLOADED',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn
+        },
+        username
+    );
+};
+
+/**
+ * Log a PAP ZIP email sent event.
+ * T9: PAP_ZIP_EMAIL_SENT
+ * Never logs the ZIP password or treatment text.
+ * @param userId - User ID who sent the email
+ * @param username - Username
+ * @param details - ZIP email metadata
+ */
+export const logPapZipEmailSent = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+        recipientEmail: string;
+        recipientOverridden: boolean;
+        zipEncrypted: boolean;
+        pdfSizeKB: number;
+        deliveryStatus: string;
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        'PAP_ZIP_EMAIL_SENT',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn,
+            recipientEmail: details.recipientEmail,
+            recipientOverridden: details.recipientOverridden,
+            zipEncrypted: details.zipEncrypted,
+            pdfSizeKB: details.pdfSizeKB,
+            deliveryStatus: details.deliveryStatus
+        },
+        username
+    );
+};
+
+/**
+ * Log a PAP examination status change to 'reviewed'.
+ * T9: PAP_STATUS_REVIEWED
+ * Distinguishes between automatic transition (after ZIP email) and manual mark-as-reviewed.
+ * @param userId - User ID who triggered the status change
+ * @param username - Username
+ * @param details - Status change metadata
+ */
+export const logPapStatusReviewed = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+        trigger: 'manual' | 'automatic_email'; // how the reviewed status was set
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        'PAP_STATUS_REVIEWED',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn,
+            trigger: details.trigger
+        },
+        username
+    );
+};
+
+/**
+ * Log a missing-blob detection and optional dereference for a PAP PDF.
+ * T9: PAP_BLOB_MISSING_DETECTED
+ * @param userId - User ID whose request triggered the detection
+ * @param username - Username
+ * @param details - Blob-missing metadata
+ */
+export const logPapBlobMissingDetected = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+        dereferenced: boolean;  // true when pdfBlobName/pdfSha256 were cleared (self-heal)
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        'PAP_BLOB_MISSING_DETECTED',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn,
+            dereferenced: details.dereferenced
+        },
+        username
+    );
+};
+
+/**
+ * Log a PAP PDF blob deletion (triggered by exam or patient delete cascade).
+ * T9: PAP_BLOB_DELETED
+ * @param userId - User ID who triggered the delete
+ * @param username - Username
+ * @param details - Blob deletion metadata
+ */
+export const logPapBlobDeleted = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+        trigger: 'exam_delete' | 'patient_delete'; // which delete flow removed the blob
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        'PAP_BLOB_DELETED',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn,
+            trigger: details.trigger
+        },
+        username
+    );
+};
+
+/**
+ * Log a PAP PDF blob deletion failure (blob delete failed but soft-delete succeeded).
+ * T9: PAP_BLOB_DELETE_FAILED
+ * Records the failure so it can be investigated; never surfaces the error message to the client.
+ * @param userId - User ID who triggered the delete
+ * @param username - Username
+ * @param details - Failure metadata
+ */
+export const logPapBlobDeleteFailed = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+        trigger: 'exam_delete' | 'patient_delete';
+        errorCode?: string; // mapped error code only — no raw error message
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        'PAP_BLOB_DELETE_FAILED',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn,
+            trigger: details.trigger,
+            errorCode: details.errorCode
+        },
+        username
+    );
+};
+
 // Made with Bob

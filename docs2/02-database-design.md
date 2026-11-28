@@ -222,6 +222,14 @@ This supports:
 - Direct examination lookup when only examination ID is known
 - Examination lookup by human-readable MRN
 
+`pap_test` examinations use exactly the same three rows (timeline row, `EXAM` row, `MRN` row). Signing and recreating a PDF update the timeline and `EXAM` rows together.
+
+#### Blob container `pap-pdfs` (signed PAP PDFs)
+- **Container:** `pap-pdfs` in the storage account that also holds the tables (same `AZURE_STORAGE_CONNECTION_STRING`)
+- **Blob name:** `pap/{examinationId}/{uuid}.pdf` (a new `uuid` for every upload; the name is stored on the examination as `pdfBlobName` and never exposed to clients)
+- **Blob index tag:** `state=pending` while a signing/recreate operation is in progress and `state=committed` once the examination row references the blob. Blobs left `pending` are orphans.
+- **Retention:** only by storage lifecycle policy (see `05-deployment-guide.md` and `infra/pap-pdf-storage/`); the application does not expire blobs. When a blob is gone, the examination keeps `isSigned` and the signer fields and the PDF can be recreated.
+
 #### AuditLogs Table
 - **PartitionKey:** `AUDIT_{yyyyMM}`
 - **RowKey:** `{timestamp}_{auditId}`
@@ -330,6 +338,20 @@ This is the correct optimization model for Azure Table Storage.
 | updated_at | datetime | Yes | Last update timestamp |
 | is_deleted | boolean | Yes | Soft delete flag |
 | deleted_at | datetime | No | Soft delete timestamp |
+
+#### PAP test fields (`examination_type = pap_test`)
+
+Cytology data is stored inside the JSON-serialized examination data, in `fetuses[0].pap` (a `pap_test` always has exactly one fetus entry). The following properties exist only on `pap_test` examinations and are **server-controlled** (never accepted from a client request):
+
+| Property | Type | Notes |
+|----------|------|-------|
+| isSigned | boolean | `false` on create; `true` once signed. Signing is not a status; `status` stays `draft`, `completed`, `reviewed` |
+| signedBy | string | User ID of the signer (or of the user who last recreated the PDF) |
+| signedByName | string | Denormalized signer full name |
+| signedAt | datetime | Signing (or recreation) timestamp |
+| signatureProvider | string | QES provider key, e.g. `mock` |
+| pdfBlobName | string | Blob path in `pap-pdfs`; cleared when the blob is found missing |
+| pdfSha256 | string | SHA-256 hex digest of the stored PDF; cleared together with `pdfBlobName` |
 
 #### Direct Examination Lookup Entity
 

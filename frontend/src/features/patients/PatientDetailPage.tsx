@@ -27,7 +27,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import PageLoader from '../../components/PageLoader';
 import ErrorMessage from '../../components/ErrorMessage';
 import { useAutoNotification } from '../../utils/useAutoNotification';
-import { getStatusTag } from '../../utils/statusHelpers';
+import { getStatusTag, getSignedTag } from '../../utils/statusHelpers';
 import { calculateAgeAtDate } from '../../utils/calculations';
 import { formatDateTime, formatDateShort, formatPlainDate } from '../../utils/formatters';
 import type { Patient, Examination } from '../../types';
@@ -422,9 +422,14 @@ export default function PatientDetailPage() {
                         >
                           {row.cells.map((cell) => (
                             <TableCell key={cell.id}>
-                              {cell.info.header === 'status'
-                                ? getStatusTag(cell.value as string)
-                                : cell.value}
+                              {cell.info.header === 'status' ? (
+                                <>
+                                  {getStatusTag(cell.value as string)}
+                                  {exam?.examinationType === 'pap_test' && (
+                                    <span style={{ marginLeft: '0.25rem' }}>{getSignedTag(exam.isSigned)}</span>
+                                  )}
+                                </>
+                              ) : cell.value}
                             </TableCell>
                           ))}
                         </TableRow>

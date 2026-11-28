@@ -28,7 +28,15 @@ import {
     logPasswordResetByAdmin,
     logEmailProviderSaved,
     logEmailProviderDeleted,
-    logEmailProviderTest
+    logEmailProviderTest,
+    logPapSignAttempt,
+    logPapPdfRecreated,
+    logPapPdfDownloaded,
+    logPapZipEmailSent,
+    logPapStatusReviewed,
+    logPapBlobMissingDetected,
+    logPapBlobDeleted,
+    logPapBlobDeleteFailed
 } from '../../shared/audit/auditService';
 import { createEntity } from '../../shared/storage/tableClient';
 
@@ -226,6 +234,183 @@ describe('auditService', () => {
             recipientEmail: 'patient@example.com',
             failureCode: 'EMAIL_AUTH_FAILED'
         });
+    });
+
+    // ── T9 PAP Test audit event tests ────────────────────────────────────────────
+
+    test('PAP_SIGN_SUCCESS records all signing metadata and no PHI', async () => {
+        await logPapSignAttempt('user-1', 'dr.alice', {
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001',
+            success: true,
+            providerDurationMs: 420,
+            totalDurationMs: 850,
+            signatureProvider: 'mock'
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_SIGN_SUCCESS');
+        expect(entity.userId).toBe('user-1');
+        expect(entity.username).toBe('dr.alice');
+        const details = JSON.parse(entity.details);
+        expect(details.examinationId).toBe('exam-pap-1');
+        expect(details.patientId).toBe('patient-1');
+        expect(details.mrn).toBe('MRN-ivanova-2026-000001');
+        expect(details.providerDurationMs).toBe(420);
+        expect(details.signatureProvider).toBe('mock');
+        // failureReason must NOT appear on success
+        expect(details).not.toHaveProperty('failureReason');
+    });
+
+    test('PAP_SIGN_FAILED records failureReason and no signature envelope', async () => {
+        await logPapSignAttempt('user-1', 'dr.alice', {
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001',
+            success: false,
+            failureReason: 'PROVIDER_OFFLINE',
+            signatureProvider: 'mock'
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_SIGN_FAILED');
+        const details = JSON.parse(entity.details);
+        expect(details.failureReason).toBe('PROVIDER_OFFLINE');
+        // signatureEnvelope must never appear
+        expect(entity.details).not.toContain('signatureEnvelope');
+        expect(entity.details).not.toContain('envelope');
+    });
+
+    test('PAP_PDF_RECREATED records previous and new signer', async () => {
+        await logPapPdfRecreated('user-2', 'specialist', {
+            examinationId: 'exam-pap-2',
+            patientId: 'patient-2',
+            mrn: 'MRN-petrova-2026-000002',
+            previousSignedBy: 'user-1',
+            previousSignedByName: 'Dr. Alice',
+            newPdfSha256: 'abc123def456'
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_PDF_RECREATED');
+        const details = JSON.parse(entity.details);
+        expect(details.previousSignedBy).toBe('user-1');
+        expect(details.previousSignedByName).toBe('Dr. Alice');
+        expect(details.newPdfSha256).toBe('abc123def456');
+    });
+
+    test('PAP_PDF_DOWNLOADED records identifiers only', async () => {
+        await logPapPdfDownloaded('user-1', 'dr.alice', {
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001'
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_PDF_DOWNLOADED');
+        const details = JSON.parse(entity.details);
+        expect(details).toEqual({
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001'
+        });
+    });
+
+    test('PAP_ZIP_EMAIL_SENT records zipEncrypted flag but never the ZIP password', async () => {
+        await logPapZipEmailSent('user-1', 'dr.alice', {
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001',
+            recipientEmail: 'patient@example.com',
+            recipientOverridden: false,
+            zipEncrypted: true,
+            pdfSizeKB: 85,
+            deliveryStatus: 'accepted'
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_ZIP_EMAIL_SENT');
+        const details = JSON.parse(entity.details);
+        expect(details.zipEncrypted).toBe(true);
+        expect(details.pdfSizeKB).toBe(85);
+        expect(details.recipientOverridden).toBe(false);
+        // ZIP password must never appear
+        expect(entity.details).not.toContain('zipPassword');
+        expect(entity.details).not.toContain('password');
+    });
+
+    test('PAP_STATUS_REVIEWED records trigger type', async () => {
+        await logPapStatusReviewed('user-1', 'dr.alice', {
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001',
+            trigger: 'automatic_email'
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_STATUS_REVIEWED');
+        const details = JSON.parse(entity.details);
+        expect(details.trigger).toBe('automatic_email');
+    });
+
+    test('PAP_BLOB_MISSING_DETECTED records dereferenced flag', async () => {
+        await logPapBlobMissingDetected('user-1', 'dr.alice', {
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001',
+            dereferenced: true
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_BLOB_MISSING_DETECTED');
+        const details = JSON.parse(entity.details);
+        expect(details.dereferenced).toBe(true);
+    });
+
+    test('PAP_BLOB_DELETED records trigger type', async () => {
+        await logPapBlobDeleted('admin-1', 'admin', {
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001',
+            trigger: 'exam_delete'
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_BLOB_DELETED');
+        const details = JSON.parse(entity.details);
+        expect(details.trigger).toBe('exam_delete');
+    });
+
+    test('PAP_BLOB_DELETE_FAILED records errorCode and trigger, no raw error message', async () => {
+        await logPapBlobDeleteFailed('admin-1', 'admin', {
+            examinationId: 'exam-pap-1',
+            patientId: 'patient-1',
+            mrn: 'MRN-ivanova-2026-000001',
+            trigger: 'patient_delete',
+            errorCode: 'BLOB_NOT_FOUND'
+        });
+
+        const [, entity] = (createEntity as any).mock.calls[0];
+        expect(entity.action).toBe('PAP_BLOB_DELETE_FAILED');
+        const details = JSON.parse(entity.details);
+        expect(details.trigger).toBe('patient_delete');
+        expect(details.errorCode).toBe('BLOB_NOT_FOUND');
+    });
+
+    test('PAP audit helpers appear in action-name coverage table', async () => {
+        const papActionCases: Array<[string, () => Promise<void>, string]> = [
+            ['logPapPdfDownloaded', () => logPapPdfDownloaded('u', 'alice', { examinationId: 'e', patientId: 'p', mrn: 'm' }), 'PAP_PDF_DOWNLOADED'],
+            ['logPapBlobMissingDetected false', () => logPapBlobMissingDetected('u', 'alice', { examinationId: 'e', patientId: 'p', mrn: 'm', dereferenced: false }), 'PAP_BLOB_MISSING_DETECTED'],
+        ];
+
+        for (const [, callHelper, expectedAction] of papActionCases) {
+            (createEntity as any).mockReset();
+            (createEntity as any).mockResolvedValue(undefined);
+            await callHelper();
+            const [, entity] = (createEntity as any).mock.calls[0];
+            expect(entity.action).toBe(expectedAction);
+        }
     });
 });
 

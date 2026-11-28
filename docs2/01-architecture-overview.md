@@ -95,6 +95,8 @@ The new system addresses these limitations by providing a cloud-based, secure, a
 | Examination Forms | Digital ultrasound documentation | P0 |
 | Auto-Calculations | Gestational age, dates, percentiles | P0 |
 | PDF Generation & Delivery | A4 printable reports with optional secure email delivery to the patient | P0 |
+| PAP Test (Cytology) | Bethesda cytology form, server-side signed PDF (QES provider abstraction, mock only), stored in Blob Storage; ZIP (AES-256 by default) email delivery; bulk signing of completed tests | P0 |
+| Installable / Offline-Tolerant Client | PWA with app-shell caching only (no API or patient data cached), phone-width layouts | P2 |
 | Search & Filter | Find patients and examinations | P1 |
 | Audit Logging | Track all user actions | P1 |
 | User Management | Admin can manage user accounts | P2 |
@@ -172,6 +174,7 @@ The new system addresses these limitations by providing a cloud-based, secure, a
 | Azure Static Web Apps | Host the React frontend and provide managed web delivery |
 | Azure Functions | Implement REST-style APIs, validation, authentication, and calculations |
 | Azure Table Storage | Store operational entities using partitioned NoSQL tables |
+| Azure Blob Storage | Store signed PAP test PDFs (private container `pap-pdfs`, retention by lifecycle policy) |
 | Azure Function App Environment Settings | Store protected backend secrets, signing keys, and encryption configuration |
 | Application Insights | Centralized telemetry, tracing, and alerting |
 

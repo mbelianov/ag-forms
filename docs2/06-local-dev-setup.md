@@ -108,6 +108,10 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 
 Without `EMAIL_CREDENTIALS_ENCRYPTION_KEY` the Email Settings page cannot save or test a provider (the API fails closed with a 500). Never reuse a production key locally. See `README-SWA.md` and `EMAIL-SETUP-GUIDE.md`.
 
+**PAP test signing and PDF storage:** the signed PAP PDFs are stored in the blob container `pap-pdfs`, which the application creates in the Azurite instance behind `AZURE_STORAGE_CONNECTION_STRING` (`UseDevelopmentStorage=true`); start Azurite with the blob service enabled (the default `azurite` command does this; `azurite-table` alone is not enough). `QES_PROVIDER` defaults to `mock`. To test signing failures locally set one of `QES_MOCK_OFFLINE=1`, `QES_MOCK_TIMEOUT=1`, `QES_MOCK_REJECTED=1` (or `QES_MOCK_LATENCY_MS=<ms>`) in `api/local.settings.json` and restart the Functions host. The Azurite blob emulator does not apply lifecycle policies, so PDFs are never expired locally.
+
+**Service worker / PWA:** the service worker is generated only by `npm run build` and is not active under `vite dev` or `swa start` with the dev server. To test offline behaviour, run `cd frontend && npm run build && npx vite preview` and open `http://localhost:4173`; the preview server does not proxy `/api`, so API calls fail there by design (this is what the offline banner and the friendly network-error message are for). Unregister the worker in the browser's Application tab when switching between preview and the normal dev setup.
+
 
 
 **Security Note**: `local.settings.json` should be in `.gitignore` (already configured).

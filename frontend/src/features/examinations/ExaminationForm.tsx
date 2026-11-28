@@ -322,7 +322,7 @@ export default function ExaminationForm(props: ExaminationFormProps) {
     handleSubmit,
   } = useExaminationForm(props);
 
-  const { examination, patients, preselectedPatientId, onCancel, isEdit = false } = props;
+  const { examination, patients, preselectedPatientId, onCancel, isEdit = false, onExamTypeChange } = props;
 
   const fetusCount = formData.fetuses.length;
 
@@ -425,7 +425,14 @@ export default function ExaminationForm(props: ExaminationFormProps) {
               id="examinationType"
               labelText="Examination Type"
               value={formData.examinationType}
-              onChange={(e) => handleChange('examinationType', e.target.value)}
+              onChange={(e) => {
+                // pap_test has its own form (PapExaminationForm) — never fall back to prenatal.
+                if (e.target.value === 'pap_test' && onExamTypeChange) {
+                  onExamTypeChange(e.target.value);
+                  return;
+                }
+                handleChange('examinationType', e.target.value);
+              }}
               disabled={isSubmitting}
             >
               {EXAM_TYPES.map((t) => (

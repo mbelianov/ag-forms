@@ -111,6 +111,23 @@ export interface ExamTypeConfig {
   anatomyTypes: readonly DescriptorTypeConfig[];
   markerTypes: readonly MarkerTypeConfig[];        // empty for prenatal; defined for first_trimester
   // fetusSectionCount is NOT here — runtime state
+  isPapTest?: boolean; // T1: true for pap_test only — signals PAP cytology UI instead of biometry/doppler
+}
+
+// ── PAP Test cytology data (T1) ───────────────────────────────────────────────
+
+/**
+ * Bethesda-based cytology data stored in fetuses[0].pap for pap_test examinations (D3).
+ * All fields are optional so draft saves can be partial (see T2 completion validation).
+ */
+export interface PapTestData {
+  materialSource?: string;         // controlled list — PAP_MATERIAL_SOURCE
+  clinicalDiagnosis?: string;      // free text, max 1000 chars
+  specimenAdequacy?: string;       // controlled list — PAP_SPECIMEN_ADEQUACY (required on completion)
+  generalCategorization?: string;  // controlled list — PAP_GENERAL_CATEGORIZATION (required when Satisfactory)
+  bethesdaInterpretation?: string; // controlled list — PAP_BETHESDA_INTERPRETATION (required when Satisfactory)
+  recommendation?: string;         // free text, max 1000 chars
+  microscopicDescription?: string; // free text, max 5000 chars
 }
 
 // ── Observable Fetus-Array Data Model (ST-04) ─────────────────────────────────
@@ -143,6 +160,7 @@ export interface GaFromBiometry {
 
 /**
  * Clinical sub-data for a single fetus.
+ * T1 (D3): pap_test stores cytology in fetuses[0].pap — biometry/doppler/etc. unused for pap_test.
  */
 export interface FetusSectionData {
   index: number;
@@ -152,6 +170,7 @@ export interface FetusSectionData {
   ultrasoundFindings?: Record<string, string>;
   anatomy?: Record<string, string>;
   markers?: Record<string, string>;  // first_trimester only
+  pap?: PapTestData;                 // pap_test only (T1/D3)
 }
 
 /**
@@ -178,7 +197,7 @@ export interface Examination {
   gestationalAge?: string;       // "Xw Yd" — GA from LMP
   gestationalAgeIsManual?: boolean;
   status: 'draft' | 'completed' | 'reviewed';
-  examinationType?: string;      // "prenatal" | "first_trimester"
+  examinationType?: string;      // "prenatal" | "first_trimester" | "pap_test"
   notes?: string;
   findings?: string;
   data?: ExaminationData;        // all clinical measurement data
@@ -190,6 +209,14 @@ export interface Examination {
   updatedAt?: string;
   isDeleted: boolean;
   etag?: string;
+  // ── PAP test signing and PDF fields (T1 / S8) — server-controlled, read-only on FE ──
+  isSigned?: boolean;            // pap_test only; false until signed
+  signedBy?: string;             // userId of the signer
+  signedByName?: string;         // denormalized full name of the signer
+  signedAt?: string;             // ISO 8601 timestamp
+  signatureProvider?: string;    // QES provider key (e.g. "mock")
+  pdfBlobName?: string;          // present while blob exists; cleared on 410
+  pdfSha256?: string;            // SHA-256 hex digest of the stored PDF
 }
 
 export interface CreateExaminationRequest {
@@ -306,6 +333,24 @@ export interface EmailReportResponse {
   recipient_email: string;
   delivery_status: 'accepted';
   recipient_overridden: boolean;
+}
+
+/** POST /v1/examinations/{id}/email-report-zip body (PAP test, Story 7). */
+export interface EmailReportZipRequest {
+  /** Override address; omit to let the server use the patient's profile email. */
+  recipient_email?: string;
+  subject?: string;
+  /** Treatment plan / free text for the mail body; never stored by the server. */
+  message?: string;
+  /** Must be a real JSON boolean (the server validates without type coercion). */
+  encrypt_zip: boolean;
+  /** Required (min 8 characters) when encrypt_zip is true. */
+  zip_password?: string;
+}
+
+/** POST /v1/examinations/{id}/email-report-zip 202 payload. */
+export interface EmailReportZipResponse extends EmailReportResponse {
+  zip_encrypted: boolean;
 }
 
 // Made with Bob

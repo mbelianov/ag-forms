@@ -13,4 +13,11 @@ export function getStatusTag(status: string) {
   return <Tag type={config.type}>{config.label}</Tag>;
 }
 
+/** Signed / Awaiting signature indicator for pap_test rows (returns a Carbon <Tag>, not a string). */
+export function getSignedTag(isSigned?: boolean) {
+  return isSigned
+    ? <Tag type="teal">Signed</Tag>
+    : <Tag type="warm-gray">Awaiting signature</Tag>;
+}
+
 // Made with Bob

@@ -47,6 +47,10 @@ export interface ExaminationFormProps {
   onSubmit: (data: CreateExaminationRequest | UpdateExaminationRequest) => Promise<void>;
   onCancel: () => void;
   isEdit?: boolean;
+  /** Create only: switch to another examination form (used for pap_test, which has its own form). */
+  onExamTypeChange?: (type: string) => void;
+  /** Create only: pre-selected examination type (e.g. when switching back from the PAP form). */
+  initialExamType?: string;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -76,10 +80,11 @@ export function useExaminationForm({
   preselectedPatientId,
   onSubmit,
   isEdit = false,
+  initialExamType,
 }: ExaminationFormProps) {
 
   // ── Determine initial values ────────────────────────────────────────────────
-  const initExamType = resolveExamType(examination?.examinationType);
+  const initExamType = resolveExamType(examination?.examinationType ?? initialExamType);
   const initFetusCount = examination?.data?.fetuses?.length ?? 1;
   const initConfig = EXAM_TYPE_CONFIG[initExamType];
 
@@ -224,6 +229,8 @@ export function useExaminationForm({
         return { ...prev, gestationalAge: autoCalc(value, value !== '') };
       }
       // When exam type changes on create form, rebuild fetuses with new config
+      // pap_test uses PapExaminationForm; never silently fall back to prenatal.
+      if (field === 'examinationType' && value === 'pap_test') return prev;
       if (field === 'examinationType' && !isEdit) {
         const newType = (value === 'first_trimester' ? 'first_trimester' : 'prenatal') as 'prenatal' | 'first_trimester';
         const newConfig = EXAM_TYPE_CONFIG[newType];

@@ -15,10 +15,12 @@ import {
 import { Add, ArrowRight } from '@carbon/icons-react';
 import { patientService } from '../../services/patientService';
 import { examinationService } from '../../services/examinationService';
+import { useAuth } from '../../contexts/AuthContext';
 import type { Patient, Examination } from '../../types';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [patients, setPatients] = useState<Patient[]>([]);
   const [examinations, setExaminations] = useState<Examination[]>([]);
   const [totalPatients, setTotalPatients] = useState<number>(0);
@@ -161,6 +163,11 @@ export default function DashboardPage() {
               <Button kind="secondary" renderIcon={ArrowRight} onClick={() => navigate('/examinations')} aria-label="View all examinations">
                 All Examinations
               </Button>
+              {(user?.role === 'doctor' || user?.role === 'admin') && (
+                <Button kind="secondary" renderIcon={ArrowRight} onClick={() => navigate('/examinations/pap-drafts')} aria-label="View draft PAP tests">
+                  Draft PAP Tests
+                </Button>
+              )}
             </div>
           </Tile>
         </Column>

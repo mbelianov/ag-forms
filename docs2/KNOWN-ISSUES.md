@@ -519,3 +519,19 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
 - **Related context / dependencies:** KI-020, KI-021, [`lifecycle-policy.template.json`](../infra/pap-pdf-storage/lifecycle-policy.template.json), [`verify-storage-account.ps1`](../infra/pap-pdf-storage/verify-storage-account.ps1). The retention value exists only in the lifecycle policy (no application setting), so changing it needs no code change.
 - **Priority:** P2 · Medium (P1 if production use with real patient data is planned before the check)
 - **Status:** Open.
+
+---
+
+## KI-023 · PAP Test PWA: placeholder icons and unverified device/performance targets
+
+- **Source:** [`PAP-TEST-USER-STORIES.md`](PAP-TEST-USER-STORIES.md) Story 11 AC1 and AC7; [`pap-test-implementation-plan.md`](pap-test-implementation-plan.md) T14.
+- **Description:**
+  - The PWA icons in `frontend/public/icons/` (192, 512, maskable 512, Apple touch icon) are generated **placeholder artwork** (a blue square with "AG"), not real branding.
+  - Not yet measured: the PAP draft list with 50 rows rendering in under 3 seconds on a 4G connection (Story 11 AC7).
+  - Not yet verified on real devices: installing the app on a phone ("Add to Home Screen"), visual and touch checks on real phone screens, and a real offline test (aeroplane mode) against a deployed instance. The service worker, the offline shell and the phone layouts were checked only in a desktop browser against `vite preview`.
+  - Lighthouse (mobile, `/login`): Accessibility 100, Best Practices 100; SEO is lower only because `robots.txt` blocks indexing on purpose. The signed-in pages were not audited.
+- **Reason for deferral:** Needs real branding assets, a deployed instance and physical devices, which the automated checks cannot replace.
+- **Suggested iteration:** Before the PAP test feature is rolled out to users on phones.
+- **Related context / dependencies:** [`frontend/vite.config.ts`](../frontend/vite.config.ts) (`manifest`), [`05-deployment-guide.md`](05-deployment-guide.md) (PWA section), test case TC-PAP-015 in [`TEST-CASES.md`](TEST-CASES.md), KI-019.
+- **Priority:** P3 · Low (P2 if phones are a primary use)
+- **Status:** Open.

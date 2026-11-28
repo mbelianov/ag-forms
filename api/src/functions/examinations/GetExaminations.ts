@@ -29,7 +29,8 @@ export async function getExaminations(request: HttpRequest, context: InvocationC
         const patientNameRaw = request.query.get('patient_name') || undefined;
         const patientName = patientNameRaw ? patientNameRaw.toLowerCase() : undefined;
         const pageSizeParam = request.query.get('pageSize');
-        
+        const isSignedParam = request.query.get('is_signed') || undefined;
+
         // Parse and validate page size (default 50, max 100)
         let pageSize = 50;
         if (pageSizeParam) {
@@ -49,6 +50,18 @@ export async function getExaminations(request: HttpRequest, context: InvocationC
             return errorResponse(`Invalid examinationType value`, 400);
         }
 
+        // T1: is_signed is only valid when examination_type=pap_test
+        let isSignedFilter: boolean | undefined;
+        if (isSignedParam !== undefined) {
+            if (isSignedParam !== 'true' && isSignedParam !== 'false') {
+                return errorResponse('is_signed must be "true" or "false"', 400);
+            }
+            if (examinationType !== 'pap_test') {
+                return errorResponse('is_signed filter is only valid with examination_type=pap_test', 400);
+            }
+            isSignedFilter = isSignedParam === 'true';
+        }
+
         let filter: string;
 
         if (patientId) {
@@ -61,6 +74,11 @@ export async function getExaminations(request: HttpRequest, context: InvocationC
 
         if (examinationType) {
             filter += odata` and examinationType eq ${examinationType}`;
+        }
+
+        // T1: isSigned filter — only valid with pap_test (enforced above)
+        if (isSignedFilter !== undefined) {
+            filter += odata` and isSigned eq ${isSignedFilter}`;
         }
 
         if (status) {

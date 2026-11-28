@@ -1,4 +1,5 @@
 import api from './api';
+import { isNetworkError, NETWORK_ERROR_MESSAGE } from '../utils/networkError';
 
 export interface AuditLogEntry {
   auditId: string;
@@ -22,6 +23,7 @@ export interface AuditLogsFilters {
 }
 
 function extractMessage(err: unknown, fallback: string): string {
+  if (isNetworkError(err)) return NETWORK_ERROR_MESSAGE;
   if (err && typeof err === 'object' && 'response' in err) {
     const r = (err as { response?: { data?: { error?: { message?: string } | string } } }).response;
     const e = r?.data?.error;

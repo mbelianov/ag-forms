@@ -20,7 +20,7 @@ import {
   DatePickerInput,
   ActionableNotification,
 } from '@carbon/react';
-import { getStatusTag } from '../../utils/statusHelpers';
+import { getStatusTag, getSignedTag } from '../../utils/statusHelpers';
 import { Add, View } from '@carbon/icons-react';
 import { examinationService } from '../../services/examinationService';
 import { patientService } from '../../services/patientService';
@@ -42,7 +42,7 @@ function toDisplayDate(iso: string): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
-const headers = [
+const ALL_HEADERS = [
   { key: 'patientName', header: 'Patient Name' },
   { key: 'mrn', header: 'MRN' },
   { key: 'examDate', header: 'Exam Date' },
@@ -443,6 +443,11 @@ export default function ExaminationsPage() {
     : `${N} ${examWord} loaded`;
 
   // ── Table rows ────────────────────────────────────────────────────────────
+  // Prenatal-only column is hidden when the list is filtered to PAP tests.
+  const headers = selectedExamType === 'pap_test'
+    ? ALL_HEADERS.filter((h) => h.key !== 'gestationalAge')
+    : ALL_HEADERS;
+
   const allRows = examinations.map((exam) => {
     const typeLabel = getExamTypeLabel(exam.examinationType ?? 'prenatal');
     const fetusCount = exam.data?.fetuses?.length ?? 0;
@@ -456,6 +461,8 @@ export default function ExaminationsPage() {
       examinationType: `${typeLabel}${fetusCountSuffix}`,
       gestationalAge: exam.gestationalAge || '—',
       status: exam.status,
+      isPap: exam.examinationType === 'pap_test',
+      isSigned: !!exam.isSigned,
       createdBy: exam.createdByName || exam.createdBy,
       actions: exam.examinationId,
     };
@@ -659,6 +666,9 @@ export default function ExaminationsPage() {
                             return (
                               <TableCell key={cell.id}>
                                 {getStatusTag(cell.value as string)}
+                                {originalRow?.isPap && (
+                                  <span style={{ marginLeft: '0.25rem' }}>{getSignedTag(originalRow.isSigned)}</span>
+                                )}
                               </TableCell>
                             );
                           }

@@ -151,13 +151,13 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Todo List:**
   1. `[x]` Confirm T0A is done: `cd api && npm audit --omit=dev` shows 0 high/critical findings and `npm test` is green.
   2. `[x]` Add `pdfmake` and `@zip.js/zip.js` (latest stable, licence check) and re-run audit. Done 27 Nov 2026: `pdfmake` 0.3.15 (MIT) and `@zip.js/zip.js` 2.25.0 (BSD-3-Clause) plus 16 transitive packages (all MIT, except `sax` BlueOak-1.0.0); `npm audit` 0 / 0; `tsc` build OK; 455/455 tests; `npm ci` OK. About 25 MB added on disk (`pdfmake` 11.4 MB, `@zip.js/zip.js` 8.3 MB, `pdfkit` 4.6 MB).
-  3. `[ ]` Deploy a preview (`deploy-preview.yml`) containing both libs; record the API size result. Needs a pull request to `master` (the workflow runs only on `pull_request`) and the SWA token secret.
+  3. `[x]` Deploy a preview (`deploy-preview.yml`) containing both libs; record the API size result. Done 27 Nov 2026: the deployment of `feature/pap_test` (with `pdfmake` 0.3.15 and `@zip.js/zip.js` 2.25.0 in `api/`) to the SWA staging slot succeeded (reported by the product owner), so SWA accepted the API size; no fallback to `pdfkit` alone or a trimmed `@zip.js/zip.js` is needed. The exact size limit is still undocumented and the deployed API size was not measured. Libraries are not yet used by any function, so their runtime behaviour on SWA (cold start, memory) is untested here and is covered by O-16 (end-to-end sign time on a deployed instance).
   4. `[x]` Run the verify script read-only, then `-Apply` if the account has no other lifecycle rules (the result is recorded here, not in the guide, which only describes the procedure). Done 27 Nov 2026 on `agformssa` (resource group `ag-forms`), retention 90 days: all 7 prerequisite checks passed and the account had no lifecycle policy before. Policy applied and read back from Azure: `pap-pdf-retention` (delete 90 days after creation, prefix `pap-pdfs/pap/`) and `pap-pdf-orphan-pending` (delete after 1 day, prefix `pap-pdfs/pap/`, tag `state==pending`). Takes effect within 24 h. The script needed a fix: `-Apply` crashed in Windows PowerShell 5.1 when no policy existed yet.
   5. `[x]` Add env settings docs: `QES_PROVIDER` (already in the guide) and the blob settings (same connection string; container `pap-pdfs` and prefix `pap/` are fixed constants), documented in the PAP storage section of [`05-deployment-guide.md`](05-deployment-guide.md).
 - **Relevant Context:** [`KNOWN-ISSUES.md`](KNOWN-ISSUES.md) KI-014, [`api/package.json`](../api/package.json), [`infra/pap-pdf-storage/`](../infra/pap-pdf-storage/README.md).
 - **Acceptance Criteria:** audit clean for new packages; preview deploy succeeds; storage check passes (StorageV2, no HNS, no soft delete/versioning); runbook updated.
 - **Risks:** SWA size limit unknown (+~30 MB); `npm audit fix --force` must not be used blindly; one lifecycle policy per account (merge with existing rules).
-- **Status:** `[-] in progress` — steps 1, 2, 4, 5 done on 27 Nov 2026; step 3 (preview deployment, API size limit, O-13) is open and needs a pull request to `master`.
+- **Status:** `[x] done` — 27 Nov 2026. All steps done: libraries added (`npm audit` 0 / 0), lifecycle policy applied on `agformssa`, env settings documented, SWA staging deployment with both libraries succeeded (O-13).
 
 ---
 
@@ -179,7 +179,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`api/src/constants/examinationTypes.ts`](../api/src/constants/examinationTypes.ts), [`frontend/src/constants/examinationTypes.ts`](../frontend/src/constants/examinationTypes.ts), [`GetExaminations.ts`](../api/src/functions/examinations/GetExaminations.ts), [`GetExaminationsCount.ts`](../api/src/functions/examinations/GetExaminationsCount.ts), [`types/index.ts`](../api/src/types/index.ts:209).
 - **Acceptance Criteria:** list/count accept `pap_test` and `is_signed`; invalid `is_signed` → 400; `is_signed` without `pap_test` → 400; prenatal-only columns hidden for `pap_test` in lists (see T10).
 - **Risks:** `Examination.status` union unchanged; `examinationSchema` `valid(...EXAM_TYPE_KEYS)` auto-picks up the new key; tests asserting exact key lists need updating.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 27 Nov 2026. Registry, types, option lists, `is_signed` filter and `papTestDataSchema` implemented. All 87 unit tests pass.
 
 ---
 
@@ -202,7 +202,13 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`validation.ts`](../api/src/shared/validation/validation.ts:214), [`examinationSerializer.ts`](../api/src/shared/storage/examinationSerializer.ts), [`CreateExamination.ts`](../api/src/functions/examinations/CreateExamination.ts), [`UpdateExamination.ts`](../api/src/functions/examinations/UpdateExamination.ts), [`api/src/tests/utils/validation.test.ts`](../api/src/tests/utils/validation.test.ts), [`api/src/tests/integration/examinations.test.ts`](../api/src/tests/integration/examinations.test.ts).
 - **Acceptance Criteria:** all rules of Story 4 AC2/AC5 and Story 8 AC6–8 covered by tests; no regression in the existing 2 types.
 - **Risks:** Highest regression risk in the plan (shared validator). Update's primary-row sync copies a fixed field list — any new field written by T6 must update both rows. 409 mapping relies on matching the error message string `Concurrency conflict`.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 27 Nov 2026. All 6 todo-list items implemented:
+  1. `papTestDataSchema` updated with Joi allowlists for `materialSource`, `specimenAdequacy`, `generalCategorization`, `bethesdaInterpretation`; `validatePapTestRules()` added after base Joi pass: D3 single-fetus structural check, rejection of `pap` on non-pap types, and all three completion rules (specimenAdequacy required; Satisfactory → generalCategorization + bethesdaInterpretation; Unsatisfactory → non-empty notes).
+  2. `UpdateExamination`: merged-data validation uses `deserializeExaminationData(existingExam.data)` when request omits `data`, so completion rules see stored PAP fields.
+  3. `CreateExamination`: `isSigned: false` set server-side on both EXAM and PATIENT_ rows for `pap_test`; body destructuring already excludes sign/PDF fields.
+  4. `UpdateExamination`: `isSigned` added to primary-row sync field list; explicit T2 comment on sign-field exclusion from destructuring; sign fields preserved on update via `{...existingExam}` spread.
+  5. Delete stays admin-only (no code change, D1 confirmed).
+  6. Tests: 23 T2 unit tests (allowlists, length limits, structural rules, all completion rules) + 8 integration tests (create with isSigned=false, sign-field ignored on create/update, multi-fetus rejected, full lifecycle, missing Satisfactory fields, stale ETag → 409). Full suite: 499/499 pass.
 
 ---
 
@@ -219,7 +225,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`tableClient.ts`](../api/src/shared/storage/tableClient.ts), [`infra/pap-pdf-storage/lifecycle-policy.template.json`](../infra/pap-pdf-storage/lifecycle-policy.template.json), O-4 report section on Azurite checks.
 - **Acceptance Criteria:** Story 12 AC3, 4 (app side), 11; AC1 (no app-side retention setting).
 - **Risks:** Azurite does not run lifecycle policies; app/policy prefix coupling (`pap-pdfs/pap/`).
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. `api/src/shared/storage/papBlobService.ts` implemented: `uploadPapPdf` (tags `state=pending`), `commitPapPdf` (tags `state=committed`), `readPapPdf` (returns `{ missing: true }` on 404), `papPdfExists`, `deletePapPdfIfExists` (idempotent, undefined-safe). Blob name format: `pap/{examinationId}/{uuid}.pdf`. `_setBlobServiceClientForTest` for unit-test injection. `@azure/storage-blob` fully mocked — no Azurite required for tests. 25 unit tests; 561/561 full suite pass.
 
 ---
 
@@ -232,7 +238,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** new folder under `api/src/shared/` (e.g. `qes/`).
 - **Acceptance Criteria:** Story 10 AC1–5.
 - **Risks:** Failure-injection switches must not be reachable from client input.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. `api/src/shared/qes/qesProvider.ts` (interface, `QesSignError`, `QesConfigError`, `getQesProvider` factory) and `api/src/shared/qes/mockQesProvider.ts` (`MockQesProvider` with failure injection via `QES_MOCK_OFFLINE/REJECTED/TIMEOUT/LATENCY_MS` env vars). Unknown `QES_PROVIDER` → `QesConfigError` (error message never includes the provider value). `MOCK_SIGNATURE_MARKER` exported for use by T5. 20 unit tests; 561/561 full suite pass.
 
 ---
 
@@ -249,7 +255,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** O-4 report (render ≈100 ms cold), existing frontend report content in `frontend/src/reports/` for wording only (the `jspdf` code is not reused).
 - **Acceptance Criteria:** Story 9 AC1–3 and AC7 hardening.
 - **Risks:** Bundle size (fallback `pdfkit`); PDF text assertions need a parsing helper.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. `api/src/shared/pdf/papPdfRenderer.ts` implemented with pdfmake 0.3 (bundled Roboto, full Cyrillic). Access hardening: `urlAccessPolicy → deny all`, `localAccessPolicy → allow only Roboto fonts dir`. Render pattern: `createPdf(def).write(tmpFile)` → read buffer → delete temp → return `{ buffer, sha256 }`. Bilingual (Bulgarian/English) labels; all PAP cytology fields; `MOCK_SIGNATURE_MARKER` block; `RECREATED` notice; graceful empty-state (all fields → `—`). 17 unit tests (mocked pdfmake — no I/O); 561/561 full suite pass.
 
 ---
 
@@ -270,7 +276,14 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`authMiddleware.ts`](../api/src/shared/auth/authMiddleware.ts), [`tableClient.ts`](../api/src/shared/storage/tableClient.ts) (`updateEntity` requires `etag`), [`responseHelpers.ts`](../api/src/shared/http/responseHelpers.ts) (binary streaming and CORS headers need checking).
 - **Acceptance Criteria:** Story 5 AC4, Story 7 AC1–6, Story 9 AC4 (first three endpoints), Story 12 AC5–6.
 - **Risks:** Non-transactional multi-row writes (orphan blobs/inconsistent rows); `successResponse()` is JSON-only so PDF streaming needs a dedicated response path; per-sign target < 3 s is only verifiable with the real provider (KI-015, O-16).
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. Three endpoints implemented:
+  - `POST /v1/examinations/{id}/sign` — [`SignExamination.ts`](../api/src/functions/examinations/SignExamination.ts): idempotent, requires `completed`+`pap_test`, writes sign fields to both rows, compensation deletes blob on Table failure, 502 on QES error.
+  - `GET /v1/examinations/{id}/pdf` — [`GetPapPdf.ts`](../api/src/functions/examinations/GetPapPdf.ts): streams PDF; 410 + self-healing dereference (Replace mode) on missing blob; viewer-readable.
+  - `POST /v1/examinations/{id}/pdf` — [`RecreatePapPdf.ts`](../api/src/functions/examinations/RecreatePapPdf.ts): returns existing blob if present; re-signs with recreated notice when blob missing; signer updated to caller.
+  - `pdfResponse()` added to `responseHelpers.ts` for binary PDF responses (R7).
+  - `fullName?` added to `TokenPayload` for PDF signature block.
+  - `signAndStore()` shared helper in `api/src/shared/pdf/signAndStore.ts`.
+  - 19 integration tests (mocked blob/pdf/qes); 580/580 full suite pass.
 
 ---
 
@@ -287,7 +300,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`EmailExaminationReport.ts`](../api/src/functions/system/EmailExaminationReport.ts), [`api/src/shared/email/`](../api/src/shared/email), [`api/src/tests/integration/emailReport.test.ts`](../api/src/tests/integration/emailReport.test.ts), [`send-by-email-req-spec.md`](send-by-email-req-spec.md).
 - **Acceptance Criteria:** Story 6 AC4–8, Story 9 AC5–6, Story 12 AC6 (410 before SMTP).
 - **Risks:** `@zip.js/zip.js` CommonJS import under `tsconfig` (spike says works); Explorer/WinRAR client compatibility is unverified (O-15); `status → reviewed` write must use ETag and not fail the already-accepted send.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. `POST /v1/examinations/{id}/email-report-zip` implemented in [`EmailReportZip.ts`](../api/src/functions/examinations/EmailReportZip.ts). Request validator `validateEmailReportZip` added to `validation.ts`. Full flow: auth → role → Joi validation (encrypt_zip default true; zip_password required when encrypted, min 8 chars) → load examination (pap_test guard, isSigned guard, pdfBlobName guard) → load patient → resolve recipient → read PDF blob (410 before SMTP when missing) → check master key → load/decrypt provider → build ZIP in memory (`@zip.js/zip.js`, `useWebWorkers:false`, AES-256 `encryptionStrength:3`/`zipCrypto:false` or plain) → size check → send email → re-encrypt if key rotated → on success: set status=reviewed (best-effort, ETag fail non-fatal) + `logPapStatusReviewed(trigger:'automatic_email')` → `logPapZipEmailSent` → 202. Existing `email-report` endpoint unchanged. 16 integration tests in `emailReportZip.test.ts` (all pass); `tsc --noEmit` clean; total suite 605+.
 
 ---
 
@@ -300,7 +313,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`DeleteExamination.ts`](../api/src/functions/examinations/DeleteExamination.ts), [`DeletePatient.ts`](../api/src/functions/patients/DeletePatient.ts).
 - **Acceptance Criteria:** Story 12 AC8–10.
 - **Risks:** Leftover blob if the failure path is hit — covered by retention rule only (KI-021).
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. `deletePapPdfIfExists` hooked into `DeleteExamination.ts` after soft-delete (pap_test + pdfBlobName guard; 404 idempotent; non-fatal on error with `logPapBlobDeleteFailed` audit). `cascadeDeleteExaminations` in `DeletePatient.ts` extended with the same pattern (now takes `deletedByUsername` parameter for audit). Both blobs fires `logPapBlobDeleted` on success and `logPapBlobDeleteFailed` on storage error; neither failure rolls back the soft-delete. 9 integration tests in `papDeleteBlob.test.ts` (all pass); `tsc --noEmit` clean.
 
 ---
 
@@ -313,7 +326,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`auditService.ts`](../api/src/shared/audit/auditService.ts), KI-013 note: sanitiser's blocked-field list is unreliable → avoid sensitive key names.
 - **Acceptance Criteria:** Story 13 AC1–5.
 - **Risks:** None specific. Decision: the "bulk sign started" event is dropped; only individual sign events are audited (Story 13 AC2 amended).
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 27 Nov 2026. All 8 PAP audit helpers implemented in `auditService.ts` with full tests (87/87 pass). Action names: `PAP_SIGN_SUCCESS`, `PAP_SIGN_FAILED`, `PAP_PDF_RECREATED`, `PAP_PDF_DOWNLOADED`, `PAP_ZIP_EMAIL_SENT`, `PAP_STATUS_REVIEWED`, `PAP_BLOB_MISSING_DETECTED`, `PAP_BLOB_DELETED`, `PAP_BLOB_DELETE_FAILED`. No PHI, no secrets, no raw provider messages in any helper.
 
 ---
 
@@ -331,7 +344,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** `frontend/src/features/examinations/*`, `frontend/src/hooks/useExaminationForm.ts`, `frontend/src/types/formData.ts`.
 - **Acceptance Criteria:** Story 1 AC1–7, Story 3 AC1–6, Story 4 AC1/AC4, Story 8 AC10.
 - **Risks:** The form hook is built around fetuses; with D3 the fetus model is reused (fetus count fixed at 1), but a separate lightweight PAP hook may still be cleaner than adding branches.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. Separate lightweight PAP branch instead of branching the fetus-oriented hook (per the risk note): [`PapExaminationForm.tsx`](../frontend/src/features/examinations/PapExaminationForm.tsx) + pure helpers [`papForm.ts`](../frontend/src/utils/papForm.ts) (state, validation mirroring the server completion rules, payload with exactly one fetus / `fetuses[0].pap`, ETag in body). Create page switches forms via the type selector (`onExamTypeChange`); edit page routes on `examinationType === 'pap_test'`; `useExaminationForm` can no longer silently fall back to prenatal for `pap_test`. "Save" keeps the current status on edit, "Mark as completed" shown for drafts; conflict → `ActionableNotification` with "Reload latest version"; MRN shown in the post-create message. [`PapExaminationDetail.tsx`](../frontend/src/features/examinations/PapExaminationDetail.tsx) replaces the prenatal tiles; old jspdf Print/Email hidden for `pap_test` (T13 adds the stored-PDF flow); Delete is admin-only for `pap_test` (D1, matches the API). `getSignedTag()` added to `statusHelpers.tsx` and used in the examinations list, patient detail and detail status bar; the Gestational Age column is hidden when the list is filtered to PAP tests. 24 new tests (`papForm.test.ts`, `PapExaminationForm.test.tsx`); frontend `tsc -b`, lint, build OK, 149/149 tests pass.
 
 ---
 
@@ -346,7 +359,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`examinationService.ts`](../frontend/src/services/examinationService.ts), [`patientService.ts`](../frontend/src/services/patientService.ts), `/v1/patients-search`, `Layout.tsx` (navigation), `DashboardPage.tsx`, D2.
 - **Acceptance Criteria:** Story 2 AC1–7 and all edge cases.
 - **Risks:** Table Storage may return empty pages with tokens; 1,000-row cap vs 90-day extension.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. [`PapDraftsPage.tsx`](../frontend/src/features/examinations/PapDraftsPage.tsx) at `/examinations/pap-drafts` (roles `doctor`/`admin`; nav entry "PAP Drafts" in `Layout.tsx`, "Draft PAP Tests" button on the dashboard). Pure logic in [`papDraftList.ts`](../frontend/src/utils/papDraftList.ts): `loadAllPages` (follows tokens incl. empty pages, 1,000-row cap returns no partial list, any page failure rejects), Bulgarian-aware sort (name, `examDate`, MRN), `hasOlderDraft` (`pageSize=1`, max 10 pages, silent on failure), date helpers (default last 7 days; hint window `[from−90d, from−1d]`, so a test dated exactly on `from` stays in the list). `examinationService.getExaminations` gained `pageSize`. Name search is submit-only (Enter/button, min 2 chars): mode A `/v1/patients-search` → patient pick → `patient_id` list; mode B single `patient_name` call; mode stored in `sessionStorage` (no PHI); unknown patient / no draft messages; Clear returns to the range list. Error → "Retry"; manual "Refresh"; stale responses are ignored via request id + `AbortController`. The "Sign completed (N)" control is added in T12. 31 new tests; frontend `tsc -b`, lint, build OK, 180/180 tests pass.
 
 ---
 
@@ -359,7 +372,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`AuthContext.tsx`](../frontend/src/contexts/AuthContext.tsx) (session cleared on logout → clear sign state), [`api.ts`](../frontend/src/services/api.ts) 401 handling.
 - **Acceptance Criteria:** Story 5 AC1–6.
 - **Risks:** 401 mid-run triggers redirect (state must be cleared); concurrent users double-signing is covered by server idempotency.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. Pure logic in [`papBulkSign.ts`](../frontend/src/utils/papBulkSign.ts): `runSignBatch` (concurrency 3, cancel checked before each dispatch while in-flight requests finish, a 401 stops dispatching) and `classifySignError` (409 = signed concurrently → counted as signed; every failure gets a generic reason, never raw server/provider text). App-level state in [`BulkSignContext.tsx`](../frontend/src/contexts/BulkSignContext.tsx) (inside `AuthProvider`, in memory only; cancelled and cleared when `user` becomes null, so a logout or the 401 redirect leaves no running run). [`BulkSignControl.tsx`](../frontend/src/features/examinations/BulkSignControl.tsx) hosted on the drafts page: count via `is_signed=false` across all pages, disabled at 0, confirmation naming the current user, pending list re-read on confirm (re-click after an app close resumes). [`BulkSignProgress.tsx`](../frontend/src/features/examinations/BulkSignProgress.tsx) rendered in the app shell (survives navigation): signed/failed/remaining progress, Cancel, summary with MRN + generic reason, "Retry failed" (only the failures), "Session expired" on 401. `examinationService` gained `signExamination` and the `isSigned` list filter. 9 + 8 new tests; frontend `tsc -b`, lint, build OK, 199/199 tests pass.
 
 ---
 
@@ -372,7 +385,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`EmailReportButton.tsx`](../frontend/src/reports/EmailReportButton.tsx), [`PrintButton.tsx`](../frontend/src/reports/PrintButton.tsx) (existing flows stay for other types), [`emailErrors.ts`](../frontend/src/utils/emailErrors.ts).
 - **Acceptance Criteria:** Story 6 AC1–9, Story 7 AC1, 6.
 - **Risks:** The treatment text must not be stored; the password is shown to the user by design.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026. Service: `examinationService` gained `getPapPdf` (blob; error bodies parsed from the Blob), `recreatePapPdf` (409 → `isConcurrencyConflict`), `emailReportZip` and `markPapReviewed` (regular PUT with the stored content, `status:'reviewed'` and the ETag in the body; there is no dedicated endpoint). Pure logic in [`papReport.ts`](../frontend/src/utils/papReport.ts): `isPdfGoneError`, `defaultZipPassword` (`DDMMYYYY`), `validateZipPassword` (≥ 8), `buildZipEmailRequest` (`encrypt_zip` always a real boolean; password only when protection is on; recipient only when it overrides or replaces a missing profile email; empty message omitted). State lives in the page via [`usePapReport.ts`](../frontend/src/hooks/usePapReport.ts), so both action bars share one state, one notification area and one modal. [`PapReportActions.tsx`](../frontend/src/features/examinations/PapReportActions.tsx): unsigned → Print/Email disabled with "Awaiting signature"; signed with a stored PDF → Print, Email (admin/doctor) and "Mark as reviewed" (admin/doctor, hidden once reviewed); 410 or a cleared blob reference → "Recreate PDF" plus an info notification. Print fetches `GET .../pdf`, opens a blob URL and revokes it after 15 s (jspdf is not used for `pap_test`; a blocked pop-up shows an error). [`PapEmailModal.tsx`](../frontend/src/features/examinations/PapEmailModal.tsx) is a new modal (the old email dialog contract is untouched): recipient prefilled from `Patient.email` with a warning when missing and an audit note when overridden, default subject, treatment text (not stored), "Protect ZIP with password" toggle on by default, visible/editable password prefilled with the birth date; switching protection off hides the password and requires an explicit "sent unprotected" confirmation; a 410 hands over to the "Recreate PDF" state; after a 202 the detail page reloads silently (the server has set `reviewed`). 26 new tests (`papReport.test.ts`, `PapReport.test.tsx`); frontend `tsc -b`, lint, build OK, 225/225 tests pass. Not verified in a real browser: the print window (jsdom cannot exercise `window.open`/print).
 
 ---
 
@@ -385,7 +398,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
 - **Relevant Context:** [`vite.config.ts`](../frontend/vite.config.ts), [`staticwebapp.config.json`](../frontend/staticwebapp.config.json).
 - **Acceptance Criteria:** Story 11 AC1–7.
 - **Risks:** Service worker caching rules and PHI; tooling compatibility with Vite 8; no camera/barcode.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026 (AC7 performance targets and real-device checks open, see below). **Tooling:** `vite-plugin-pwa` 2.0.0 (declares Vite 8 support, released Oct 2026). It pulled a vulnerable `glob`/`minimatch` chain through `workbox-build` (4 moderate `npm audit` findings); fixed with an `overrides` entry (`workbox-build` → `glob ^14.0.6`) instead of `npm audit fix --force` (which would downgrade the plugin). `npm audit` and `npm audit --omit=dev` are 0 / 0. **Service worker:** precaches the app shell only (20 entries, about 4.2 MB incl. the 1.4 MB main bundle; `maximumFileSizeToCacheInBytes` 3 MB), `registerType: 'autoUpdate'`, external `/registerSW.js` (compatible with the CSP `script-src 'self'`); there is **no `runtimeCaching`**, and `/api/*` is in `navigateFallbackDenylist`. [`staticwebapp.config.json`](../frontend/staticwebapp.config.json): `navigationFallback.exclude` extended (`/icons/*`, `*.png`, `*.webmanifest`, `/robots.txt`), `.webmanifest` MIME type, `Cache-Control: no-cache` for `/sw.js`. **Manifest/icons:** standalone, `theme_color` `#0f62fe`, 192/512/maskable PNGs in `public/icons/` (**placeholder artwork** — replace with real branding). **Offline:** [`OfflineBanner.tsx`](../frontend/src/components/OfflineBanner.tsx) in `Layout` (`useOnlineStatus`); all service `extractMessage` helpers map a request without a response to the friendly [`NETWORK_ERROR_MESSAGE`](../frontend/src/utils/networkError.ts). **Phone layouts:** `Layout` gained a Carbon `HeaderMenuButton` + `SideNav` (the header nav is hidden below 1056 px; same role-dependent entries); `index.css` phone block (≤ 671 px): smaller page padding, inline grids collapse to one column, 44 px touch targets, tables scroll inside their container; the draft list hides "Material Source" so MRN, patient name and collection date stay visible. **Session:** logout clears the one `sessionStorage` key the PAP pages use (`papDraftSearchMode`); the bulk-sign state is already cleared on logout (T12); the service worker holds no PHI. Also removed the template's dark-mode CSS (it rendered the login heading white on white, Lighthouse contrast 1.1) and added a `robots.txt` disallowing indexing (an authenticated clinical app). **Verified in Chrome (`vite preview`, mobile emulation):** service worker active and controlling, manifest valid, precache holds no `/api` entry and no other cache exists, app shell reloads while offline, offline banner appears/disappears on the online/offline events; Lighthouse mobile on `/login`: Accessibility 100, Best Practices 100 (SEO 63 only because `robots.txt` blocks indexing on purpose; the agentic-browsing audits `llms.txt`/ARD are not applicable). 8 new tests (`networkError.test.tsx`, 2 in `Layout.test.tsx`); frontend `tsc -b`, lint, build OK, 233/233 tests pass. **Not verified (open):** the draft-list 50-row < 3 s on 4G target (needs a deployed instance with data); installing on a real phone and a visual pass of the cytology form and bulk-sign progress at phone widths (only the login page was inspected visually); the offline banner was triggered by events, not by a real connection loss in the page under test.
 
 ---
 
@@ -398,7 +411,7 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
   3. Update [`04-api-spec`](04-api-specification.md), [`02-database-design`](02-database-design.md), [`03-security-architecture`](03-security-architecture.md), [`05-deployment-guide`](05-deployment-guide.md), [`TEST-CASES.md`](TEST-CASES.md), [`AGENTS.md`](../AGENTS.md) (remove stale `SECTION_VISIBILITY` wording; add PAP conventions).
   4. Run `cd api && npm test` and frontend `npm test` / `npm run lint` / `npm run build`.
 - **Acceptance Criteria:** all suites green with no new warnings; docs reflect new endpoints and settings.
-- **Status:** `[ ] pending`
+- **Status:** `[x] done` — 28 Nov 2026 (steps 1 and 2 are **open**: they need a person with Windows Explorer / WinRAR and a deployed instance, so they could not be run here). **Step 1 (O-15):** not run; open in [`PAP-TEST-USER-STORIES.md`](PAP-TEST-USER-STORIES.md), test cases TC-PAP-009 / TC-PAP-010. **Step 2 (O-16):** not run; needs a deployed instance (and the real provider for the 3 s target, KI-015); open. The T14 leftovers (placeholder icons, 50 rows on 4G, real-phone install and offline check) are recorded as KI-023. **Step 3, documentation:** [`01`](01-architecture-overview.md) (PAP and PWA features, Blob Storage), [`02`](02-database-design.md) (`pap-pdfs` container, tags, server-controlled PAP fields), [`03`](03-security-architecture.md) (QES provider, stored PDF, ZIP, PWA no-PHI-caching, PAP audit events), [`04`](04-api-specification.md) (`sign`, `GET`/`POST pdf`, `email-report-zip`, `examination_type` and `is_signed` filters), [`05`](05-deployment-guide.md) (`QES_MOCK_*`, PWA/service-worker deployment, the `workbox-build` audit override), [`06`](06-local-dev-setup.md) (Azurite blob, mock failure injection, `vite preview` on port 4173), [`TEST-CASES.md`](TEST-CASES.md) (section 9, TC-PAP-001..016, 210 cases total) and [`AGENTS.md`](../AGENTS.md) (stale `SECTION_VISIBILITY` sentence replaced; PAP and PWA conventions added). Statements in the docs were checked against the code; the API doc states that completed/signed tests are still editable (KI-017). **Step 4, validation:** `cd api && npm test` 29 suites / 607 tests pass; frontend `tsc -b` clean, `npm run lint` clean, `vitest run` 20 files / 233 tests pass, `vite build` succeeds (precache 20 entries, about 4.2 MB; the 1.4 MB main-chunk size warning is pre-existing); `npm audit` is 0 in `api/` and `frontend/`. The API suite prints an expected-throw stack trace from `emailCrypto.test.ts`; no test fails.
 
 ---
 

@@ -654,6 +654,321 @@ describe('Validation Utilities', () => {
 
 
 
+    describe('validateExamination — pap_test exam type (T1)', () => {
+        test('should accept examinationType "pap_test"', () => {
+            const result = validateExamination({
+                patientId: 'patient-1',
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: {
+                    fetuses: [{ index: 0 }]
+                }
+            });
+
+            expect(result.valid).toBe(true);
+            expect(result.errors).toHaveLength(0);
+        });
+
+        test('should accept pap_test with partial pap data on a draft', () => {
+            const result = validateExamination({
+                patientId: 'patient-1',
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: {
+                    fetuses: [{
+                        index: 0,
+                        pap: {
+                            materialSource: 'Conventional smear',
+                            clinicalDiagnosis: 'Routine screening'
+                        }
+                    }]
+                }
+            });
+
+            expect(result.valid).toBe(true);
+            expect(result.errors).toHaveLength(0);
+        });
+
+        test('should accept pap_test with all pap fields populated', () => {
+            const result = validateExamination({
+                patientId: 'patient-1',
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: {
+                    fetuses: [{
+                        index: 0,
+                        pap: {
+                            materialSource: 'Liquid-based cytology',
+                            clinicalDiagnosis: 'Routine screening',
+                            specimenAdequacy: 'Satisfactory',
+                            generalCategorization: 'Negative for Intraepithelial Lesion or Malignancy',
+                            bethesdaInterpretation: 'NILM',
+                            recommendation: 'Follow routine screening guidelines',
+                            microscopicDescription: 'Squamous cells present, no abnormalities observed.'
+                        }
+                    }]
+                }
+            });
+
+            expect(result.valid).toBe(true);
+            expect(result.errors).toHaveLength(0);
+        });
+
+        test('should accept pap_test without gestationalAge', () => {
+            const result = validateExamination({
+                patientId: 'patient-1',
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: {
+                    fetuses: [{ index: 0 }]
+                }
+            });
+
+            expect(result.valid).toBe(true);
+        });
+    });
+
+    describe('validateExamination — pap_test T2 rules (structural + completion)', () => {
+
+        // ── Allowlist validation ──────────────────────────────────────────────
+
+        test('should reject invalid materialSource value', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { materialSource: 'unknown-source' } }] }
+            });
+            expect(result.valid).toBe(false);
+        });
+
+        test('should reject invalid specimenAdequacy value', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { specimenAdequacy: 'Maybe' } }] }
+            });
+            expect(result.valid).toBe(false);
+        });
+
+        test('should reject invalid generalCategorization value', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { generalCategorization: 'Freeform text' } }] }
+            });
+            expect(result.valid).toBe(false);
+        });
+
+        test('should reject invalid bethesdaInterpretation value', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { bethesdaInterpretation: 'GRADE-III' } }] }
+            });
+            expect(result.valid).toBe(false);
+        });
+
+        test('should reject clinicalDiagnosis exceeding 1000 chars', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { clinicalDiagnosis: 'x'.repeat(1001) } }] }
+            });
+            expect(result.valid).toBe(false);
+        });
+
+        test('should reject microscopicDescription exceeding 5000 chars', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { microscopicDescription: 'x'.repeat(5001) } }] }
+            });
+            expect(result.valid).toBe(false);
+        });
+
+        // ── Structural: exactly one fetus (D3) ───────────────────────────────
+
+        test('should reject pap_test with more than one fetus', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0 }, { index: 1 }] }
+            });
+            expect(result.valid).toBe(false);
+            expect(result.errors[0]).toMatch(/exactly one fetus/);
+        });
+
+        test('should accept pap_test with exactly one fetus', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0 }] }
+            });
+            expect(result.valid).toBe(true);
+        });
+
+        // ── Structural: pap object rejected on non-pap types ─────────────────
+
+        test('should reject pap object on prenatal examination', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'prenatal',
+                data: { fetuses: [{ index: 0, pap: { clinicalDiagnosis: 'x' } }] }
+            });
+            expect(result.valid).toBe(false);
+            expect(result.errors[0]).toMatch(/not allowed/);
+        });
+
+        test('should reject pap object on first_trimester examination', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'first_trimester',
+                data: { fetuses: [{ index: 0, pap: { clinicalDiagnosis: 'x' } }] }
+            });
+            expect(result.valid).toBe(false);
+        });
+
+        // ── Draft save: partial data must pass ───────────────────────────────
+
+        test('should accept draft with no pap data at all', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0 }] }
+            });
+            expect(result.valid).toBe(true);
+        });
+
+        test('should accept draft with only materialSource filled', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { materialSource: 'Liquid-based cytology' } }] }
+            });
+            expect(result.valid).toBe(true);
+        });
+
+        // ── Completion rules ──────────────────────────────────────────────────
+
+        test('should reject completed pap_test without specimenAdequacy', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { materialSource: 'Conventional smear' } }] }
+            });
+            expect(result.valid).toBe(false);
+            expect(result.errors).toContain('Specimen adequacy is required when completing a PAP test');
+        });
+
+        test('should reject completed pap_test Satisfactory without generalCategorization', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: {
+                    specimenAdequacy: 'Satisfactory',
+                    bethesdaInterpretation: 'NILM'
+                } }] }
+            });
+            expect(result.valid).toBe(false);
+            expect(result.errors).toContain('General categorization is required when specimen is Satisfactory');
+        });
+
+        test('should reject completed pap_test Satisfactory without bethesdaInterpretation', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: {
+                    specimenAdequacy: 'Satisfactory',
+                    generalCategorization: 'Negative for Intraepithelial Lesion or Malignancy'
+                } }] }
+            });
+            expect(result.valid).toBe(false);
+            expect(result.errors).toContain('Bethesda interpretation is required when specimen is Satisfactory');
+        });
+
+        test('should reject completed pap_test Unsatisfactory without notes', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { specimenAdequacy: 'Unsatisfactory' } }] }
+                // notes absent
+            });
+            expect(result.valid).toBe(false);
+            expect(result.errors).toContain('Notes are required when specimen is Unsatisfactory');
+        });
+
+        test('should reject completed pap_test Unsatisfactory with blank notes', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'pap_test',
+                notes: '   ',
+                data: { fetuses: [{ index: 0, pap: { specimenAdequacy: 'Unsatisfactory' } }] }
+            });
+            expect(result.valid).toBe(false);
+            expect(result.errors).toContain('Notes are required when specimen is Unsatisfactory');
+        });
+
+        test('should accept completed pap_test Satisfactory with all required fields', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: {
+                    specimenAdequacy: 'Satisfactory',
+                    generalCategorization: 'Negative for Intraepithelial Lesion or Malignancy',
+                    bethesdaInterpretation: 'NILM'
+                } }] }
+            });
+            expect(result.valid).toBe(true);
+        });
+
+        test('should accept completed pap_test Unsatisfactory with non-empty notes', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'pap_test',
+                notes: 'Specimen was inadequate due to blood contamination',
+                data: { fetuses: [{ index: 0, pap: { specimenAdequacy: 'Unsatisfactory' } }] }
+            });
+            expect(result.valid).toBe(true);
+        });
+
+        test('should accept re-completing an already completed PAP test (idempotent)', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: {
+                    specimenAdequacy: 'Satisfactory',
+                    generalCategorization: 'Epithelial Cell Abnormality',
+                    bethesdaInterpretation: 'HSIL'
+                } }] }
+            });
+            expect(result.valid).toBe(true);
+        });
+
+        // ── Existing types must not regress ───────────────────────────────────
+
+        test('prenatal exam with no pap object still passes', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'prenatal',
+                data: { fetuses: [{ index: 0, biometry: [{ type: 'bpd', value: 70 }] }] }
+            });
+            expect(result.valid).toBe(true);
+        });
+
+        test('first_trimester exam with no pap object still passes', () => {
+            const result = validateExamination({
+                patientId: 'p', examDate: new Date().toISOString(), status: 'completed',
+                examinationType: 'first_trimester',
+                data: { fetuses: [{ index: 0 }] }
+            });
+            expect(result.valid).toBe(true);
+        });
+    });
+
     describe('validateLogin', () => {
         test('should accept valid login payload', () => {
             const result = validateLogin({

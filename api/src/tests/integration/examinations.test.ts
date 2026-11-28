@@ -621,6 +621,268 @@ describe('Examinations Integration', () => {
             }
         });
     });
+    describe('PAP test create/update rules (T2)', () => {
+
+        test('should create pap_test draft with isSigned=false and no gestationalAge', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+
+            const request = mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { materialSource: 'Conventional smear' } }] }
+            }, { cookie: `session_token=${doctor.token}` });
+
+            const response = await createExamination(request, mockInvocationContext());
+            const body = parseBody(response);
+
+            expect(response.status).toBe(201);
+            expect(body.data.examination.examinationType).toBe('pap_test');
+            expect(body.data.examination.isSigned).toBe(false);
+            expect(body.data.examination.gestationalAge).toBeUndefined();
+        });
+
+        test('should ignore client-supplied isSigned on create', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+
+            const request = mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                isSigned: true,     // must be ignored
+                signedBy: 'hacker', // must be ignored
+                data: { fetuses: [{ index: 0 }] }
+            }, { cookie: `session_token=${doctor.token}` });
+
+            const response = await createExamination(request, mockInvocationContext());
+            const body = parseBody(response);
+
+            expect(response.status).toBe(201);
+            expect(body.data.examination.isSigned).toBe(false);
+            // signedBy must not appear on new exam
+            expect(body.data.examination.signedBy).toBeUndefined();
+        });
+
+        test('should reject pap_test with more than one fetus on create', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+
+            const request = mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0 }, { index: 1 }] }
+            }, { cookie: `session_token=${doctor.token}` });
+
+            const response = await createExamination(request, mockInvocationContext());
+            expect(response.status).toBe(400);
+        });
+
+        test('should reject completing pap_test without specimenAdequacy on create', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+
+            const request = mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'completed',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { materialSource: 'Conventional smear' } }] }
+            }, { cookie: `session_token=${doctor.token}` });
+
+            const response = await createExamination(request, mockInvocationContext());
+            const body = parseBody(response);
+
+            expect(response.status).toBe(400);
+            expect(body.error.message).toContain('Specimen adequacy is required');
+        });
+
+        test('full create → partial update → complete → re-complete lifecycle', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+
+            // 1. Create draft
+            const createResp = await createExamination(mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: { materialSource: 'Liquid-based cytology' } }] }
+            }, { cookie: `session_token=${doctor.token}` }), mockInvocationContext());
+
+            expect(createResp.status).toBe(201);
+            const examinationId = parseBody(createResp).data.examination.examinationId;
+
+            // 2. Partial update (add clinicalDiagnosis — still draft)
+            const table = getTableClient('Examinations');
+            let persisted = await table.getEntity<any>('EXAM', examinationId);
+
+            const partialReq = mockHttpRequest('PUT', {
+                status: 'draft',
+                data: { fetuses: [{ index: 0, pap: {
+                    materialSource: 'Liquid-based cytology',
+                    clinicalDiagnosis: 'Routine screening'
+                } }] },
+                etag: persisted.etag
+            }, { cookie: `session_token=${doctor.token}` });
+            (partialReq as any).params = { id: examinationId };
+            const updatePartialResp = await updateExamination(partialReq, mockInvocationContext());
+            expect(updatePartialResp.status).toBe(200);
+
+            // 3. Complete with all required fields
+            persisted = await table.getEntity<any>('EXAM', examinationId);
+            const completeReq = mockHttpRequest('PUT', {
+                status: 'completed',
+                data: { fetuses: [{ index: 0, pap: {
+                    materialSource: 'Liquid-based cytology',
+                    clinicalDiagnosis: 'Routine screening',
+                    specimenAdequacy: 'Satisfactory',
+                    generalCategorization: 'Negative for Intraepithelial Lesion or Malignancy',
+                    bethesdaInterpretation: 'NILM'
+                } }] },
+                etag: persisted.etag
+            }, { cookie: `session_token=${doctor.token}` });
+            (completeReq as any).params = { id: examinationId };
+            const completeResp = await updateExamination(completeReq, mockInvocationContext());
+            expect(completeResp.status).toBe(200);
+            expect(parseBody(completeResp).data.examination.status).toBe('completed');
+            // isSigned must still be false after edit
+            expect(parseBody(completeResp).data.examination.isSigned).toBe(false);
+
+            // 4. Re-complete (idempotent — same data, fresh ETag)
+            persisted = await table.getEntity<any>('EXAM', examinationId);
+            const recompleteReq = mockHttpRequest('PUT', {
+                status: 'completed',
+                data: { fetuses: [{ index: 0, pap: {
+                    materialSource: 'Liquid-based cytology',
+                    clinicalDiagnosis: 'Updated diagnosis',
+                    specimenAdequacy: 'Satisfactory',
+                    generalCategorization: 'Epithelial Cell Abnormality',
+                    bethesdaInterpretation: 'LSIL'
+                } }] },
+                etag: persisted.etag
+            }, { cookie: `session_token=${doctor.token}` });
+            (recompleteReq as any).params = { id: examinationId };
+            const recompleteResp = await updateExamination(recompleteReq, mockInvocationContext());
+            expect(recompleteResp.status).toBe(200);
+        });
+
+        test('should reject completing pap_test with Satisfactory but missing categorization on update', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+
+            // Create draft
+            const createResp = await createExamination(mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0 }] }
+            }, { cookie: `session_token=${doctor.token}` }), mockInvocationContext());
+            expect(createResp.status).toBe(201);
+            const examinationId = parseBody(createResp).data.examination.examinationId;
+
+            const table = getTableClient('Examinations');
+            const persisted = await table.getEntity<any>('EXAM', examinationId);
+
+            // Try to complete with Satisfactory but missing generalCategorization
+            const badCompleteReq = mockHttpRequest('PUT', {
+                status: 'completed',
+                data: { fetuses: [{ index: 0, pap: {
+                    specimenAdequacy: 'Satisfactory',
+                    bethesdaInterpretation: 'ASC-US'
+                    // generalCategorization missing
+                } }] },
+                etag: persisted.etag
+            }, { cookie: `session_token=${doctor.token}` });
+            (badCompleteReq as any).params = { id: examinationId };
+            const response = await updateExamination(badCompleteReq, mockInvocationContext());
+
+            expect(response.status).toBe(400);
+            expect(parseBody(response).error.message).toContain('General categorization');
+        });
+
+        test('should reject stale ETag on pap_test update', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+
+            const createResp = await createExamination(mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0 }] }
+            }, { cookie: `session_token=${doctor.token}` }), mockInvocationContext());
+
+            expect(createResp.status).toBe(201);
+            const examinationId = parseBody(createResp).data.examination.examinationId;
+
+            const table = getTableClient('Examinations');
+            const persisted = await table.getEntity<any>('EXAM', examinationId);
+            const originalEtag = persisted.etag;
+
+            // First update — consumes the ETag
+            const firstUpdateReq = mockHttpRequest('PUT', {
+                notes: 'First update',
+                status: 'draft',
+                etag: originalEtag
+            }, { cookie: `session_token=${doctor.token}` });
+            (firstUpdateReq as any).params = { id: examinationId };
+            await updateExamination(firstUpdateReq, mockInvocationContext());
+
+            // Second update with the now-stale ETag
+            const staleReq = mockHttpRequest('PUT', {
+                notes: 'Should fail',
+                status: 'draft',
+                etag: originalEtag
+            }, { cookie: `session_token=${doctor.token}` });
+            (staleReq as any).params = { id: examinationId };
+            const response = await updateExamination(staleReq, mockInvocationContext());
+
+            expect(response.status).toBe(409);
+        });
+
+        test('should ignore client-supplied isSigned on update', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+
+            const createResp = await createExamination(mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'draft',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0 }] }
+            }, { cookie: `session_token=${doctor.token}` }), mockInvocationContext());
+
+            expect(createResp.status).toBe(201);
+            const examinationId = parseBody(createResp).data.examination.examinationId;
+
+            const table = getTableClient('Examinations');
+            const persisted = await table.getEntity<any>('EXAM', examinationId);
+
+            const updateReq = mockHttpRequest('PUT', {
+                status: 'draft',
+                notes: 'some notes',
+                isSigned: true,       // must be ignored
+                signedBy: 'attacker', // must be ignored
+                etag: persisted.etag
+            }, { cookie: `session_token=${doctor.token}` });
+            (updateReq as any).params = { id: examinationId };
+
+            const response = await updateExamination(updateReq, mockInvocationContext());
+            const body = parseBody(response);
+
+            expect(response.status).toBe(200);
+            // isSigned remains false — not elevated by the client payload
+            expect(body.data.examination.isSigned).toBe(false);
+            expect(body.data.examination.signedBy).toBeUndefined();
+        });
+    });
 });
 
 // Made with Bob
