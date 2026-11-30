@@ -3,9 +3,16 @@
 This guide covers running the full stack locally using the Azure Static Web Apps CLI,
 which replicates the SWA Free Tier architecture (frontend + managed functions, same origin).
 
+> **Daily development does not need this guide.** Use `npm run dev` / `npm run dev:hot`
+> (Vite with HMR, see [`docs2/06-local-dev-setup.md`](docs2/06-local-dev-setup.md)).
+> `npm run dev:swa` starts the SWA CLI in front of the Vite dev server and the Functions host
+> (`dev` configuration in `swa-cli.config.json`, using `--app-devserver-url` / `--api-devserver-url`).
+> The manual steps below run the SWA CLI against a **production build** of the frontend
+> (`ag-forms` configuration) and are for final pre-release checks, including the PWA service worker.
+
 ## Prerequisites
 
-- Node.js 20.x LTS
+- Node.js 22 LTS (see `.nvmrc`)
 - Azurite (Azure Storage emulator) — for local Table Storage
 - SWA CLI: `npm install -g @azure/static-web-apps-cli`
 - Azure Functions Core Tools v4: `npm install -g azure-functions-core-tools@4`
@@ -21,16 +28,14 @@ Browser → http://localhost:4280
                                        (/api prefix is KEPT — Functions runtime receives /api/v1/...)
 ```
 
-The SWA CLI (`swa start`) replaces both:
-- The old `vite dev` proxy block
-- The separate `start-functions.ps1` / `start-frontend.ps1` workflow
+The SWA CLI (`swa start`) replaces the separate `start-functions.ps1` / `start-frontend.ps1` workflow.
 
 ## Step-by-Step Local Setup
 
 ### 1. Start Azurite (Terminal 1)
 
 ```powershell
-.\start-azurite.ps1
+npm run azurite     # same script as .\start-azurite.ps1; no-op if already running
 ```
 
 Azurite must be running before the functions start — `AZURE_STORAGE_CONNECTION_STRING`
@@ -53,16 +58,16 @@ cd ..
 ### 3. Start SWA CLI (Terminal 2)
 
 ```powershell
-swa start --config swa-cli.config.json
+swa start --config swa-cli.config.json --config-name ag-forms
 ```
 
 **SWA CLI starts:**
 - The Functions runtime on port **7071** (reads `api/local.settings.json` for env vars)
 - A unified gateway on port **4280** that serves both frontend and proxies `/api/*`
 
-> **Do not use `--api-devserver-url`** — it behaves identically to the built-in launcher
-> in SWA CLI 2.x (both forward with the `/api` prefix intact) and adds unnecessary
-> complexity. Use `--config swa-cli.config.json` only.
+> For this production-build mode the built-in API launcher is used (it forwards with the
+> `/api` prefix intact). `--api-devserver-url` is only used by `npm run dev:swa`, where the
+> Functions host is started and restarted by `nodemon`.
 
 ### 4. Initialize the database (first time only)
 
@@ -171,6 +176,8 @@ it. The `routePrefix: "api"` setting tells the runtime to match that prefix, so
 | `host.json` routePrefix `"api"` | `host.json` routePrefix `"api"` (unchanged) |
 | `authLevel: 'function'` (26 functions) | `authLevel: 'anonymous'` (all functions) |
 
+The Vite dev server (`npm run dev`, `dev:hot`) has its own `/api` proxy to 7071 that also keeps the prefix.
+
 ---
 
 ## Troubleshooting
@@ -190,4 +197,4 @@ Confirm `authLevel: 'anonymous'` in all function registrations (26 files were pa
 `ALLOWED_ORIGIN` in `local.settings.json` must match the SWA CLI port (`http://localhost:4280`).
 
 ### Azurite connection errors
-Ensure Azurite is running (`.\start-azurite.ps1`) before starting SWA CLI.
+Ensure Azurite is running (`npm run azurite`) before starting SWA CLI.

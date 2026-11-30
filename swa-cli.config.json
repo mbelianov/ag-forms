@@ -8,6 +8,12 @@
       "apiLocation": "api",
       "apiBuildCommand": "npm run build",
       "env": "local"
+    },
+    "dev": {
+      "appDevserverUrl": "http://127.0.0.1:3000",
+      "apiDevserverUrl": "http://127.0.0.1:7071",
+      "port": 4280,
+      "env": "local"
     }
   }
 }

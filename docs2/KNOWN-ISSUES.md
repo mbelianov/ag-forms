@@ -535,3 +535,18 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
 - **Related context / dependencies:** [`frontend/vite.config.ts`](../frontend/vite.config.ts) (`manifest`), [`05-deployment-guide.md`](05-deployment-guide.md) (PWA section), test case TC-PAP-015 in [`TEST-CASES.md`](TEST-CASES.md), KI-019.
 - **Priority:** P3 · Low (P2 if phones are a primary use)
 - **Status:** Open.
+
+---
+
+## KI-024 · PAP Test: the status lock after `completed` is enforced in the UI only
+
+- **Source:** PAP form alignment with `ExaminationForm` (T10 follow-up); decision of the product owner.
+- **Description:** In [`PapExaminationForm.tsx`](../frontend/src/features/examinations/PapExaminationForm.tsx) the Status dropdown (Draft / Completed) is editable for a new test and for a draft, and read-only once the test is `completed` or `reviewed`. The server does not enforce this: [`UpdateExamination.ts`](../api/src/functions/examinations/UpdateExamination.ts) accepts any `status` value on update. Consequences:
+  - an API client (or a stale browser tab) can set a `completed` / `reviewed` pap_test back to `draft`;
+  - the cytology fields stay editable after `completed` and the form still saves them, which can change the content of a test that is already signed; the stored PDF is not regenerated (see KI-017);
+  - `reviewed` is set by the server after the ZIP e-mail and is intentionally not selectable in the dropdown.
+- **Reason for deferral:** Product-owner decision: no server-side enforcement for now.
+- **Suggested iteration:** Together with KI-017 (read-only locking of completed / signed examinations for all exam types): reject status regressions and field edits for `completed` / signed `pap_test` in `UpdateExamination`, and decide whether an explicit "reopen" action is needed.
+- **Related context / dependencies:** KI-016, KI-017. [`SignExamination.ts`](../api/src/functions/examinations/SignExamination.ts) requires `status = completed`.
+- **Priority:** P2 · Medium (clinical-record integrity)
+- **Status:** Deferred.

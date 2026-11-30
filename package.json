@@ -1,0 +1,29 @@
+{
+  "name": "ag-forms-dev",
+  "private": true,
+  "description": "Root dev orchestration only. api/ and frontend/ remain separate projects with their own package.json.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "azurite": "node scripts/start-azurite.mjs",
+    "dev": "npm --prefix api run build && concurrently -k -n azurite,api,web \"npm:azurite\" \"npm:api:run\" \"npm:web\"",
+    "dev:hot": "npm --prefix api run build && concurrently -k -n azurite,tsc,api,web \"npm:azurite\" \"npm:api:tsc\" \"npm:api:hot\" \"npm:web\"",
+    "dev:swa": "npm --prefix api run build && concurrently -k -n azurite,tsc,api,web,swa \"npm:azurite\" \"npm:api:tsc\" \"npm:api:hot\" \"npm:web\" \"npm:swa\"",
+    "api:tsc": "npm --prefix api run watch -- --preserveWatchOutput",
+    "api:run": "wait-on tcp:127.0.0.1:10002 && node scripts/start-func.mjs",
+    "api:hot": "wait-on tcp:127.0.0.1:10002 && nodemon --watch api/dist --ext js --delay 1 --exec \"node scripts/start-func.mjs\"",
+    "web": "npm --prefix frontend run dev",
+    "swa": "wait-on tcp:127.0.0.1:3000 tcp:127.0.0.1:7071 && swa start --config swa-cli.config.json --config-name dev"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "nodemon": "^3.1.14",
+    "wait-on": "^9.0.5"
+  },
+  "overrides": {
+    "nodemon": {
+      "minimatch": "^11.0.9"
+    }
+  }
+}

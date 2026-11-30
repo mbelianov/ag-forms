@@ -38,12 +38,20 @@ export default defineConfig({
     }),
   ],
   server: {
-    // SWA CLI runs on port 4280 and proxies both the frontend and /api/* to
-    // the managed function runtime. Do NOT run `vite dev` directly for local
-    // SWA testing — use `swa start` instead (see README-SWA.md).
-    // The proxy block has been removed: SWA CLI owns that responsibility.
+    // `npm run dev` / `dev:hot` (repo root) browse the app on http://127.0.0.1:3000 with HMR.
+    // /api/* is proxied to the Functions host; the /api prefix is kept because host.json
+    // sets routePrefix "api". The frontend and API are therefore same-origin, which the
+    // SameSite=Strict session cookie requires. `npm run dev:swa` puts the SWA CLI (port 4280)
+    // in front of this server instead; see docs2/06-local-dev-setup.md.
     host: '127.0.0.1',
     port: 3000,
+    strictPort: true,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:7071',
+        changeOrigin: false,
+      },
+    },
   },
   preview: {
     host: '127.0.0.1',

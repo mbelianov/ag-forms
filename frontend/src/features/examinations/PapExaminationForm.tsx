@@ -57,10 +57,15 @@ function toDisplayDate(iso: string): string {
   return `${dd}/${mm}/${yyyy}`;
 }
 
-const styleRow: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-  gap: '1rem',
+// Look and feel mirrors ExaminationForm (header row, 3-column grids, section titles).
+const styleHeaderRow: React.CSSProperties = { display: 'grid', gridTemplateColumns: '2fr 2fr 1fr 1fr', gap: '0.75rem' };
+const styleCytologyGrid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.75rem' };
+const styleSectionTitle: React.CSSProperties = { marginBottom: '0.5rem', fontWeight: 600 };
+
+const STATUS_LABELS: Record<PapStatus, string> = {
+  draft: 'Draft',
+  completed: 'Completed',
+  reviewed: 'Reviewed',
 };
 
 export default function PapExaminationForm({
@@ -82,6 +87,9 @@ export default function PapExaminationForm({
   const [isConflict, setIsConflict] = useState(false);
 
   const currentStatus: PapStatus = examination?.status ?? 'draft';
+  const [status, setStatus] = useState<PapStatus>(currentStatus);
+  // UI-only lock (KI-024): the status can no longer be changed once the test is completed/reviewed.
+  const statusLocked = isEdit && currentStatus !== 'draft';
   const selectedPatient = patients.find((p) => p.patientId === state.patientId);
   const patientAge = useMemo(
     () => calculateAgeAtDate(selectedPatient?.birthDate ?? '', state.examDate),
@@ -92,23 +100,34 @@ export default function PapExaminationForm({
   const setField = (field: keyof PapFormState, value: string) => {
     setState((prev) => ({ ...prev, [field]: value }));
     setErrors((prev) => {
-      if (!prev[field]) return prev;
+      // Adequacy drives the completion rules for the two dependent selects and notes; clear their stale errors
+      // too, because the submit button stays disabled while any error is shown.
+      const cleared =
+        field === 'specimenAdequacy' ? [field, 'generalCategorization', 'bethesdaInterpretation', 'notes'] : [field];
+      if (!cleared.some((f) => prev[f])) return prev;
       const next = { ...prev };
-      delete next[field];
+      cleared.forEach((f) => delete next[f]);
       return next;
     });
   };
 
-  const submit = async (targetStatus: PapStatus) => {
+  const handleStatusChange = (value: string) => {
+    setStatus(value as PapStatus);
+    // Completion errors only apply to the "completed" target; re-validated on the next submit.
+    setErrors({});
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
     setSubmitError(null);
     setIsConflict(false);
-    const found = validatePapForm(state, targetStatus, { isEdit });
+    const found = validatePapForm(state, status, { isEdit });
     setErrors(found);
     if (Object.keys(found).length > 0) return;
 
     setIsSubmitting(true);
     try {
-      const payload = buildPapPayload(state, targetStatus, patientAge);
+      const payload = buildPapPayload(state, status, patientAge);
       if (isEdit && examination?.etag) {
         await onSubmit({ ...payload, etag: examination.etag } as UpdateExaminationRequest);
       } else {
@@ -120,12 +139,6 @@ export default function PapExaminationForm({
     } finally {
       setIsSubmitting(false);
     }
-  };
-
-  // "Save" keeps the existing status on edit (never regresses completed/reviewed); new tests start as draft.
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    void submit(isEdit ? currentStatus : 'draft');
   };
 
   const textArea = (
@@ -173,7 +186,7 @@ export default function PapExaminationForm({
 
   return (
     <Form onSubmit={handleSave} autoComplete="off" aria-label="PAP test form">
-      <Stack gap={5}>
+      <Stack gap={4}>
         {submitError && isConflict && onReload && (
           <ActionableNotification
             kind="error"
@@ -190,10 +203,18 @@ export default function PapExaminationForm({
           <InlineNotification
             kind="error"
             title={isConflict ? 'Record modified' : 'Error'}
-            subtitle={submitError}
+            subtitle={submitError.includes('\n') ? '' : submitError}
             onCloseButtonClick={() => setSubmitError(null)}
             lowContrast
-          />
+          >
+            {submitError.includes('\n') && (
+              <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
+                {submitError.split('\n').map((line, i) => (
+                  <li key={i}>{line.startsWith('• ') ? line.slice(2) : line}</li>
+                ))}
+              </ul>
+            )}
+          </InlineNotification>
         )}
 
         {/* Patient */}
@@ -215,9 +236,8 @@ export default function PapExaminationForm({
         ) : (
           <TextInput id="patientName" labelText="Patient" value={examination?.patientName ?? ''} readOnly disabled />
         )}
-
-        <h3>Collection</h3>
-        <div style={styleRow}>
+        {/* Exam type | Collection date | Status | Patient age */}
+        <div style={styleHeaderRow}>
           {isEdit ? (
             <TextInput
               id="examinationType"
@@ -262,6 +282,21 @@ export default function PapExaminationForm({
             />
           </DatePicker>
 
+          {statusLocked ? (
+            <TextInput id="status" labelText="Status" value={STATUS_LABELS[currentStatus]} readOnly disabled />
+          ) : (
+            <Select
+              id="status"
+              labelText="Status"
+              value={status}
+              onChange={(e) => handleStatusChange(e.target.value)}
+              disabled={isSubmitting}
+            >
+              <SelectItem value="draft" text={STATUS_LABELS.draft} />
+              <SelectItem value="completed" text={STATUS_LABELS.completed} />
+            </Select>
+          )}
+
           <TextInput
             id="patientAgeAtExam"
             labelText="Patient Age"
@@ -269,46 +304,51 @@ export default function PapExaminationForm({
             readOnly
             disabled
           />
-
-          {optionSelect('materialSource', 'materialSource', 'Material Source', PAP_MATERIAL_SOURCE)}
         </div>
 
-        {textArea('clinicalDiagnosis', 'clinicalDiagnosis', 'Clinical Diagnosis & Symptoms')}
-        {textArea('notes', 'notes', 'Notes')}
-
-        <h3>Cytology</h3>
-        <div style={styleRow}>
-          {optionSelect('specimenAdequacy', 'specimenAdequacy', 'Specimen Adequacy', PAP_SPECIMEN_ADEQUACY)}
-          {optionSelect(
-            'generalCategorization',
-            'generalCategorization',
-            'General Categorization',
-            PAP_GENERAL_CATEGORIZATION,
-            !!state.specimenAdequacy && !satisfactory
-          )}
-          {optionSelect(
-            'bethesdaInterpretation',
-            'bethesdaInterpretation',
-            'Interpretation (Bethesda)',
-            PAP_BETHESDA_INTERPRETATION,
-            !!state.specimenAdequacy && !satisfactory
-          )}
+        {/* Specimen Collection */}
+        <div>
+          <h4 style={styleSectionTitle}>Specimen Collection</h4>
+          <Stack gap={3}>
+            {optionSelect('materialSource', 'materialSource', 'Material Source', PAP_MATERIAL_SOURCE)}
+            {textArea('clinicalDiagnosis', 'clinicalDiagnosis', 'Clinical Diagnosis & Symptoms')}
+            {textArea('notes', 'notes', 'Notes')}
+          </Stack>
         </div>
-        {textArea('recommendation', 'recommendation', 'Recommendation')}
-        {textArea('microscopicDescription', 'microscopicDescription', 'Microscopic Description', 5)}
+
+        {/* Cytology */}
+        <div>
+          <h4 style={styleSectionTitle}>Cytology</h4>
+          <Stack gap={3}>
+            <div style={styleCytologyGrid}>
+              {optionSelect('specimenAdequacy', 'specimenAdequacy', 'Specimen Adequacy', PAP_SPECIMEN_ADEQUACY)}
+              {optionSelect(
+                'generalCategorization',
+                'generalCategorization',
+                'General Categorization',
+                PAP_GENERAL_CATEGORIZATION,
+                !!state.specimenAdequacy && !satisfactory
+              )}
+              {optionSelect(
+                'bethesdaInterpretation',
+                'bethesdaInterpretation',
+                'Interpretation (Bethesda)',
+                PAP_BETHESDA_INTERPRETATION,
+                !!state.specimenAdequacy && !satisfactory
+              )}
+            </div>
+            {textArea('recommendation', 'recommendation', 'Recommendation')}
+            {textArea('microscopicDescription', 'microscopicDescription', 'Microscopic Description')}
+          </Stack>
+        </div>
 
         <ButtonSet>
           <Button kind="secondary" onClick={onCancel} disabled={isSubmitting}>
             Cancel
           </Button>
-          <Button kind="tertiary" type="submit" disabled={isSubmitting}>
-            {isSubmitting ? 'Saving...' : 'Save'}
+          <Button type="submit" disabled={isSubmitting || Object.keys(errors).length > 0}>
+            {isSubmitting ? 'Saving…' : isEdit ? 'Save Changes' : 'Create Examination'}
           </Button>
-          {currentStatus === 'draft' && (
-            <Button kind="primary" onClick={() => void submit('completed')} disabled={isSubmitting}>
-              Mark as completed
-            </Button>
-          )}
         </ButtonSet>
       </Stack>
     </Form>

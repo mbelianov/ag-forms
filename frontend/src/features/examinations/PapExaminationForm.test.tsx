@@ -51,10 +51,35 @@ describe('PapExaminationForm', () => {
     expect(screen.queryByText(/Gestational/i)).toBeNull();
   });
 
-  it('create: offers Save and Mark as completed', () => {
+  it('create: offers Create Examination and an editable Status defaulting to Draft', () => {
     render(<PapExaminationForm patients={patients} onSubmit={vi.fn()} onCancel={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Mark as completed' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create Examination' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Mark as completed' })).toBeNull();
+    const status = screen.getByLabelText('Status') as HTMLSelectElement;
+    expect(status.disabled).toBe(false);
+    expect(status.value).toBe('draft');
+  });
+
+  it('edit: status is editable while the test is a draft', () => {
+    render(<PapExaminationForm examination={makeExam()} patients={patients} onSubmit={vi.fn()} onCancel={vi.fn()} isEdit />);
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeTruthy();
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).disabled).toBe(false);
+  });
+
+  it('edit: status is read-only once the test is completed', () => {
+    render(
+      <PapExaminationForm
+        examination={makeExam({ status: 'completed' })}
+        patients={patients}
+        onSubmit={vi.fn()}
+        onCancel={vi.fn()}
+        isEdit
+      />
+    );
+    const status = screen.getByLabelText('Status') as HTMLInputElement;
+    expect(status.tagName).toBe('INPUT');
+    expect(status.readOnly).toBe(true);
+    expect(status.value).toBe('Completed');
   });
 
   it('saves a partial draft with one fetus carrying pap data and no etag on create', async () => {
@@ -68,7 +93,7 @@ describe('PapExaminationForm', () => {
       />
     );
     fireEvent.change(screen.getByLabelText('Material Source'), { target: { value: 'Conventional smear' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Examination' }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const payload = onSubmit.mock.calls[0][0];
@@ -80,17 +105,29 @@ describe('PapExaminationForm', () => {
     expect(payload.data.fetuses[0].pap).toEqual({ materialSource: 'Conventional smear' });
   });
 
-  it('Mark as completed is blocked without specimen adequacy', async () => {
+  it('selecting Completed is blocked without specimen adequacy', async () => {
     const onSubmit = vi.fn();
     render(
       <PapExaminationForm patients={patients} preselectedPatientId="p1" onSubmit={onSubmit} onCancel={vi.fn()} />
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Mark as completed' }));
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'completed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Examination' }));
     await screen.findByText('Specimen adequacy is required to complete the test');
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it('Mark as completed submits status completed with etag on edit', async () => {
+  it('changing the specimen adequacy clears the completion error so the form can be saved again', async () => {
+    render(
+      <PapExaminationForm patients={patients} preselectedPatientId="p1" onSubmit={vi.fn()} onCancel={vi.fn()} />
+    );
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'completed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Examination' }));
+    await screen.findByText('Specimen adequacy is required to complete the test');
+    fireEvent.change(screen.getByLabelText('Specimen Adequacy'), { target: { value: 'Satisfactory' } });
+    expect((screen.getByRole('button', { name: 'Create Examination' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('Save Changes submits status completed with etag when Completed is selected on edit', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     const exam = makeExam({
       data: {
@@ -98,12 +135,13 @@ describe('PapExaminationForm', () => {
       },
     });
     render(<PapExaminationForm examination={exam} patients={patients} onSubmit={onSubmit} onCancel={vi.fn()} isEdit />);
-    fireEvent.click(screen.getByRole('button', { name: 'Mark as completed' }));
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'completed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'completed', etag: 'W/"1"' });
   });
 
-  it('Save on an already completed test keeps its status and hides Mark as completed', async () => {
+  it('Save Changes on an already completed test keeps its status', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(
       <PapExaminationForm
@@ -119,8 +157,7 @@ describe('PapExaminationForm', () => {
         isEdit
       />
     );
-    expect(screen.queryByRole('button', { name: 'Mark as completed' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0][0].status).toBe('completed');
   });
@@ -132,7 +169,7 @@ describe('PapExaminationForm', () => {
     render(
       <PapExaminationForm examination={makeExam()} patients={patients} onSubmit={onSubmit} onCancel={vi.fn()} onReload={onReload} isEdit />
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
     await screen.findByText('modified by another user');
     fireEvent.click(screen.getByRole('button', { name: 'Reload latest version' }));
     expect(onReload).toHaveBeenCalled();

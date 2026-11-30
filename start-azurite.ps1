@@ -1,24 +1,7 @@
-# Start Azurite (Azure Storage Emulator)
-# This script starts Azurite for local Azure Storage development
-
-Write-Host "Starting Azurite (Azure Storage Emulator)..." -ForegroundColor Cyan
-Write-Host "Press Ctrl+C to stop" -ForegroundColor Yellow
-Write-Host ""
-
-# Create azurite directory if it doesn't exist
-$azuriteDir = "C:\azurite"
-if (-not (Test-Path $azuriteDir)) {
-    Write-Host "Creating Azurite data directory: $azuriteDir" -ForegroundColor Yellow
-    New-Item -ItemType Directory -Path $azuriteDir | Out-Null
-}
-
-# Start Azurite
-Write-Host "Azurite endpoints:" -ForegroundColor Green
-Write-Host "  Tables: http://127.0.0.1:10002" -ForegroundColor White
-Write-Host "  Blobs:  http://127.0.0.1:10000" -ForegroundColor White
-Write-Host "  Queues: http://127.0.0.1:10001" -ForegroundColor White
-Write-Host ""
-
-azurite --silent --location C:\azurite --debug C:\azurite\debug.log
+# Start Azurite (Azure Storage Emulator).
+# Thin wrapper: the logic lives in scripts/start-azurite.mjs (same as `npm run azurite`).
+# Data location: $env:AZURITE_LOCATION, default C:\azurite.
+Set-Location $PSScriptRoot
+node scripts/start-azurite.mjs
 
 # Made with Bob

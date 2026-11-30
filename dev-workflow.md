@@ -75,17 +75,26 @@ Use the ticket number and a short slug, e.g.:
 
 ### 3. Develop locally
 
-Start the local stack (three terminals):
+Start the whole local stack with one command from the repository root
+(first time only: `npm install` in the root, `api/` and `frontend/`; see
+[`docs2/06-local-dev-setup.md`](docs2/06-local-dev-setup.md)):
 
 ```powershell
-# Terminal 1 — Azure Storage emulator
-.\start-azurite.ps1
-
-# Terminal 2 — Full stack via SWA CLI (frontend + API on port 4280)
-swa start --config swa-cli.config.json
+npm run dev:hot     # Azurite + API (rebuilt and restarted on change) + Vite with HMR
 ```
 
-Open **http://localhost:4280** in the browser.
+Open **http://127.0.0.1:3000** in the browser. UI edits appear immediately (Vite HMR);
+API edits are compiled by `tsc -w` and the Functions host restarts in a few seconds.
+
+| Command | Use it for |
+|---|---|
+| `npm run dev` | UI work with a stable API (API built once, no restart on API edits) |
+| `npm run dev:hot` | Daily UI and API work |
+| `npm run dev:swa` | Pre-PR check through the SWA CLI emulator on **http://localhost:4280** (CSP, security headers, SWA routes) |
+| `npm run azurite` | Azurite only (integration tests, `manage-data.ps1`) |
+
+Azurite is started by all of these if it is not already running, so the VS Code
+folder-open task and `npm run dev*` can coexist.
 
 ### 4. Run tests before pushing
 
@@ -203,7 +212,7 @@ git push origin hotfix/describe-the-fix
 |---|---|---|
 | `JWT_SECRET` | 64-byte hex string | Different 64-byte hex string |
 | `AZURE_STORAGE_CONNECTION_STRING` | `UseDevelopmentStorage=true` | Real Azure Storage connection string |
-| `ALLOWED_ORIGIN` | `http://localhost:4280` | `https://<name>.azurestaticapps.net` |
+| `ALLOWED_ORIGIN` | `http://localhost:4280` (all local modes are same-origin through a proxy) | `https://<name>.azurestaticapps.net` |
 | `NODE_ENV` | `development` | `production` |
 
 `api/local.settings.json` is git-ignored — never commit it.
