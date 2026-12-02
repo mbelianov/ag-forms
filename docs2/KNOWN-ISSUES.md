@@ -550,3 +550,26 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
 - **Related context / dependencies:** KI-016, KI-017. [`SignExamination.ts`](../api/src/functions/examinations/SignExamination.ts) requires `status = completed`.
 - **Priority:** P2 · Medium (clinical-record integrity)
 - **Status:** Deferred.
+
+---
+
+## KI-025 · PAP Test: the unsigned preview can differ from the PDF that is signed later
+
+- **Source:** CR-1 (T18, T20); risk noted at implementation time.
+- **Description:** The sign-review dialog, Print and the unsigned ZIP e-mail use `GET /v1/examinations/{id}/pdf-preview`, which renders the **current** stored data on demand. The signed PDF is rendered again at signing time. If the test is edited between the review and the signature (a completed test stays editable, see KI-017 / KI-024), the signed PDF can differ from the one the lab specialist reviewed. The bulk sign re-reads the pending list before signing, but it does not compare content.
+- **Reason for deferral:** No read-only locking of `completed` tests yet; a content hash or `etag` check between review and signing would be a new design item.
+- **Suggested iteration:** With KI-017 / KI-024: lock `completed` tests, or have the review dialog pass the reviewed `etag` per test to `sign` and refuse a stale one.
+- **Related context / dependencies:** KI-016, KI-017, KI-024. [`BulkSignReviewModal.tsx`](../frontend/src/features/examinations/BulkSignReviewModal.tsx), [`GetPapPdfPreview.ts`](../api/src/functions/examinations/GetPapPdfPreview.ts).
+- **Priority:** P2 · Medium (clinical-record integrity)
+- **Status:** Deferred.
+
+---
+
+## KI-026 · Local Azurite rejects the Blob API version used by the SDK
+
+- **Source:** Manual check of CR-1 under `swa start`.
+- **Description:** With the Azurite version installed on the development machine, blob requests fail with "API version 2026-04-06 is not supported by Azurite". Table operations work, but signing a PAP test (which stores the PDF in the `pap-pdfs` container) returns an error locally. The API test suites mock the blob service and are not affected. Not an application defect.
+- **Workaround:** Upgrade Azurite (`npm i -g azurite@latest`) or start it with `--skipApiVersionCheck`.
+- **Reason for deferral:** Local environment only.
+- **Priority:** P3 · Low
+- **Status:** Open (environment).

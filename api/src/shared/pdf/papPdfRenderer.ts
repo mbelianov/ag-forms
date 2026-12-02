@@ -20,6 +20,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import type { Examination, PapTestData } from '../../types';
+import { deserializeExaminationData } from '../storage/examinationSerializer';
 import { MOCK_SIGNATURE_MARKER } from '../qes/mockQesProvider';
 
 // ── pdfmake setup (module-level, done once) ────────────────────────────────────
@@ -56,6 +57,12 @@ export interface PapPdfInput {
     signedAt?: string;
     /** QES provider key — if "mock" the TEST SIGNATURE marker is printed */
     signatureProvider?: string;
+    /**
+     * Preview of a test that has not been signed (CR-1): adds a watermark and the examination status,
+     * prints "Not signed" instead of the signature block and never prints signer data or the
+     * mock-signature marker. The result is never stored.
+     */
+    unsigned?: boolean;
     /** If true, adds a "RECREATED" notice with recreatedAt/recreatedByName */
     recreated?: boolean;
     recreatedAt?: string;
@@ -94,10 +101,15 @@ function papField(pap: PapTestData | undefined, field: keyof PapTestData): strin
 
 // ── Document definition builder ────────────────────────────────────────────────
 
+/** Watermark text printed diagonally on every page of an unsigned preview. */
+export const UNSIGNED_WATERMARK = 'НЕПОДПИСАН / UNSIGNED';
+
 function buildDocDefinition(input: PapPdfInput): object {
     const { examination, patientName, patientBirthDate, signerName, signedAt, signatureProvider } = input;
-    const pap: PapTestData | undefined = examination.data?.fetuses?.[0]?.pap;
-    const isMockSignature = signatureProvider === 'mock';
+    const unsigned = input.unsigned === true;
+    // Table Storage returns `data` as a JSON string; callers pass the raw entity.
+    const pap: PapTestData | undefined = deserializeExaminationData(examination.data as any)?.fetuses?.[0]?.pap;
+    const isMockSignature = !unsigned && signatureProvider === 'mock';
 
     // ── Colour palette (matches existing frontend PDF) ─────────────────────────
     const C_DARK   = '#161616';
@@ -123,8 +135,15 @@ function buildDocDefinition(input: PapPdfInput): object {
                             { text: `МРН / MRN: ${examination.mrn}`, style: 'subheader' },
                             { text: `Дата на изследване: ${formatDate(examination.examDate)}`, style: 'subheader', alignment: 'right' }
                         ],
-                        margin: [0, 2, 0, 6]
-                    }
+                        margin: [0, 2, 0, unsigned ? 2 : 6]
+                    },
+                    ...(unsigned
+                        ? [{
+                            text: `Статус / Status: ${examination.status} — ${UNSIGNED_WATERMARK}`,
+                            style: 'unsignedNotice',
+                            margin: [0, 0, 0, 6]
+                        }]
+                        : [])
                 ]
             }]]
         },
@@ -236,7 +255,13 @@ function buildDocDefinition(input: PapPdfInput): object {
         margin: [0, 10, 0, 8]
     });
 
-    if (signerName && signedAt) {
+    if (unsigned) {
+        content.push({
+            text: 'Неподписан документ / Not signed',
+            style: 'bodyText',
+            margin: [0, 0, 0, 6]
+        });
+    } else if (signerName && signedAt) {
         content.push({
             table: {
                 widths: ['*', '*'],
@@ -269,6 +294,9 @@ function buildDocDefinition(input: PapPdfInput): object {
         pageSize: 'A4',
         pageMargins: [40, 40, 40, 40],
         defaultStyle: { font: 'Roboto', fontSize: 9, color: C_DARK },
+        ...(unsigned
+            ? { watermark: { text: UNSIGNED_WATERMARK, color: C_WARN, opacity: 0.12, bold: true } }
+            : {}),
         content,
         styles: {
             title: { font: 'Roboto', fontSize: 13, bold: true, color: C_DARK },
@@ -279,6 +307,7 @@ function buildDocDefinition(input: PapPdfInput): object {
             kvValue: { font: 'Roboto', fontSize: 9, bold: true, color: C_DARK },
             mockWarning: { font: 'Roboto', fontSize: 10, bold: true, color: C_WARN },
             recreatedNotice: { font: 'Roboto', fontSize: 9, color: C_WARN },
+            unsignedNotice: { font: 'Roboto', fontSize: 8, bold: true, color: C_WARN },
             footer: { font: 'Roboto', fontSize: 7, color: C_MID }
         }
     };

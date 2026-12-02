@@ -186,12 +186,24 @@ describe('PapExaminationForm', () => {
 });
 
 describe('PapExaminationDetail', () => {
-  it('renders collection data, cytology and Awaiting signature without prenatal content', () => {
+  it('renders collection data and cytology without prenatal content; a draft never awaits a signature', () => {
     render(<PapExaminationDetail examination={makeExam()} />);
     expect(screen.getByText('MRN-IVAN-2026-000001')).toBeTruthy();
     expect(screen.getByText('Liquid-based cytology')).toBeTruthy();
-    expect(screen.getByText('Awaiting signature')).toBeTruthy();
+    expect(screen.queryByText('Awaiting signature')).toBeNull();
     expect(screen.queryByText(/Pregnancy/i)).toBeNull();
+  });
+
+  it('shows Awaiting signature for a completed, unsigned test', () => {
+    render(<PapExaminationDetail examination={makeExam({ status: 'completed' })} />);
+    expect(screen.getByText('Awaiting signature')).toBeTruthy();
+  });
+
+  it('left-aligns the Collection, Cytology and Signature tiles', () => {
+    const { container } = render(<PapExaminationDetail examination={makeExam()} />);
+    const tiles = container.querySelectorAll('.cds--tile');
+    expect(tiles.length).toBe(3);
+    tiles.forEach((tile) => expect((tile as HTMLElement).style.textAlign).toBe('left'));
   });
 
   it('shows Signed with signer details when signed', () => {

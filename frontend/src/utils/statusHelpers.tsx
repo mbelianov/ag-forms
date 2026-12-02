@@ -13,11 +13,14 @@ export function getStatusTag(status: string) {
   return <Tag type={config.type}>{config.label}</Tag>;
 }
 
-/** Signed / Awaiting signature indicator for pap_test rows (returns a Carbon <Tag>, not a string). */
-export function getSignedTag(isSigned?: boolean) {
-  return isSigned
-    ? <Tag type="teal">Signed</Tag>
-    : <Tag type="warm-gray">Awaiting signature</Tag>;
+/**
+ * Signed / Awaiting signature indicator for pap_test rows (returns a Carbon <Tag> or null, not a string).
+ * A draft cannot await a signature, so an unsigned draft gets no tag at all.
+ */
+export function getSignedTag(isSigned?: boolean, status?: string) {
+  if (isSigned) return <Tag type="teal">Signed</Tag>;
+  if (status === 'draft') return null;
+  return <Tag type="warm-gray">Awaiting signature</Tag>;
 }
 
 // Made with Bob

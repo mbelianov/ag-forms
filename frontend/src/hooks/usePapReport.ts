@@ -68,7 +68,10 @@ export function usePapReport(
     setError(null);
     setInfo(null);
     try {
-      const blob = await examinationService.getPapPdf(examinationId);
+      // Unsigned tests print a watermarked preview rendered on demand; signed ones the stored PDF.
+      const blob = isSigned
+        ? await examinationService.getPapPdf(examinationId)
+        : await examinationService.getPapPdfPreview(examinationId);
       const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
       const win = window.open(url, '_blank');
       if (!win) {
@@ -90,7 +93,7 @@ export function usePapReport(
     } finally {
       setBusy(null);
     }
-  }, [examinationId, markGone]);
+  }, [examinationId, isSigned, markGone]);
 
   const recreate = useCallback(async () => {
     if (!examinationId) return;

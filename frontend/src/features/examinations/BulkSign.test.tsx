@@ -5,7 +5,11 @@ import { useState } from 'react';
 import type { Examination } from '../../types';
 
 const authMock = vi.hoisted(() => ({ useAuth: vi.fn() }));
-const examServiceMock = vi.hoisted(() => ({ getExaminations: vi.fn(), signExamination: vi.fn() }));
+const examServiceMock = vi.hoisted(() => ({
+  getExaminations: vi.fn(),
+  signExamination: vi.fn(),
+  getPapPdfPreview: vi.fn(),
+}));
 vi.mock('../../contexts/AuthContext', () => authMock);
 vi.mock('../../services/examinationService', () => ({ examinationService: examServiceMock }));
 
@@ -65,14 +69,23 @@ function Harness() {
 beforeEach(() => {
   examServiceMock.getExaminations.mockReset();
   examServiceMock.signExamination.mockReset();
+  examServiceMock.getPapPdfPreview.mockReset();
   authMock.useAuth.mockReturnValue({ user: doctor });
 });
 afterEach(cleanup);
 
 async function openConfirmAndSign() {
   fireEvent.click(await screen.findByRole('button', { name: /Sign completed \(\d+\)/ }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Sign \(\d+\)$/ }));
 }
+
+async function openReview() {
+  fireEvent.click(await screen.findByRole('button', { name: /Sign completed \(\d+\)/ }));
+  await screen.findByText(/in the name of/);
+}
+
+const includeBox = (mrn: string) => screen.getByLabelText(`Include ${mrn}`) as HTMLInputElement;
+const signButton = () => screen.getByRole('button', { name: /^Sign \(\d+\)$/ }) as HTMLButtonElement;
 
 describe('BulkSignControl', () => {
   it('shows the pending count from is_signed=false and is disabled at 0', async () => {
@@ -94,13 +107,112 @@ describe('BulkSignControl', () => {
     await screen.findByRole('button', { name: 'Sign completed (120)' });
   });
 
-  it('confirmation names the current user and the number of reports', async () => {
+  it('review dialog names the current user and lists every pending test, all included', async () => {
     examServiceMock.getExaminations.mockResolvedValue({ examinations: pending(3) });
     render(<Harness />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign completed (3)' }));
-    await screen.findByText(/in the name of/);
+    await openReview();
     expect(screen.getByText('Dr. Ivanova')).toBeTruthy();
-    expect(screen.getByText('3')).toBeTruthy();
+    const table = screen.getByRole('table', { name: 'PAP tests to sign' });
+    expect(table.textContent).toContain('MRN-0');
+    expect(table.textContent).toContain('MRN-1');
+    expect(table.textContent).toContain('MRN-2');
+    for (const mrn of ['MRN-0', 'MRN-1', 'MRN-2']) expect(includeBox(mrn).checked).toBe(true);
+    expect(signButton().textContent).toBe('Sign (3)');
+  });
+
+  it('excluding a test updates the count and signs only the included tests', async () => {
+    examServiceMock.getExaminations.mockResolvedValue({ examinations: pending(3) });
+    examServiceMock.signExamination.mockResolvedValue({ isSigned: true });
+    render(<Harness />);
+    await openReview();
+
+    fireEvent.click(includeBox('MRN-1'));
+    expect(includeBox('MRN-1').checked).toBe(false);
+    expect(signButton().textContent).toBe('Sign (2)');
+
+    fireEvent.click(signButton());
+    await screen.findByText('Signing finished');
+    expect(screen.getByText(/2 signed · 0 failed/)).toBeTruthy();
+    const signedIds = examServiceMock.signExamination.mock.calls.map((c) => c[0]).sort();
+    expect(signedIds).toEqual(['e0', 'e2']);
+  });
+
+  it('Include-all toggles every test and Sign is disabled when nothing is selected', async () => {
+    examServiceMock.getExaminations.mockResolvedValue({ examinations: pending(3) });
+    render(<Harness />);
+    await openReview();
+
+    fireEvent.click(screen.getByLabelText('Include all tests'));
+    for (const mrn of ['MRN-0', 'MRN-1', 'MRN-2']) expect(includeBox(mrn).checked).toBe(false);
+    expect(signButton().textContent).toBe('Sign (0)');
+    expect(signButton().disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Include all tests'));
+    expect(signButton().textContent).toBe('Sign (3)');
+    expect(signButton().disabled).toBe(false);
+  });
+
+  it('starts with every test included again after the dialog was closed', async () => {
+    examServiceMock.getExaminations.mockResolvedValue({ examinations: pending(2) });
+    render(<Harness />);
+    await openReview();
+    fireEvent.click(includeBox('MRN-0'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(examServiceMock.signExamination).not.toHaveBeenCalled();
+
+    await openReview();
+    expect(includeBox('MRN-0').checked).toBe(true);
+    expect(signButton().textContent).toBe('Sign (2)');
+  });
+
+  it('opens the preliminary PDF in the modal, goes back to the list and revokes the blob URL', async () => {
+    examServiceMock.getExaminations.mockResolvedValue({ examinations: pending(2) });
+    examServiceMock.getPapPdfPreview.mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+    const createUrl = vi.fn(() => 'blob:preview-1');
+    const revokeUrl = vi.fn();
+    URL.createObjectURL = createUrl;
+    URL.revokeObjectURL = revokeUrl;
+    render(<Harness />);
+    await openReview();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View PDF MRN-1' }));
+    const frame = (await screen.findByTitle('Preliminary PDF of PAP test MRN-1')) as HTMLIFrameElement;
+    expect(frame.getAttribute('src')).toBe('blob:preview-1');
+    expect(examServiceMock.getPapPdfPreview).toHaveBeenCalledWith('e1');
+    // viewing a PDF never signs anything
+    expect(examServiceMock.signExamination).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
+    expect(revokeUrl).toHaveBeenCalledWith('blob:preview-1');
+    await screen.findByRole('table', { name: 'PAP tests to sign' });
+  });
+
+  it('keeps the selection when the PDF view is opened and closed', async () => {
+    examServiceMock.getExaminations.mockResolvedValue({ examinations: pending(3) });
+    examServiceMock.getPapPdfPreview.mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+    URL.createObjectURL = vi.fn(() => 'blob:p');
+    URL.revokeObjectURL = vi.fn();
+    render(<Harness />);
+    await openReview();
+    fireEvent.click(includeBox('MRN-2'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'View PDF MRN-0' }));
+    await screen.findByTitle('Preliminary PDF of PAP test MRN-0');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to list' }));
+    await screen.findByRole('table', { name: 'PAP tests to sign' });
+
+    expect(includeBox('MRN-2').checked).toBe(false);
+    expect(signButton().textContent).toBe('Sign (2)');
+  });
+
+  it('shows an error inside the modal when the preview cannot be loaded', async () => {
+    examServiceMock.getExaminations.mockResolvedValue({ examinations: pending(1) });
+    examServiceMock.getPapPdfPreview.mockRejectedValue(new Error('Failed to load the PDF preview'));
+    render(<Harness />);
+    await openReview();
+    fireEvent.click(screen.getByRole('button', { name: 'View PDF MRN-0' }));
+    await screen.findByText('Could not load the PDF');
+    expect(screen.queryByTitle(/Preliminary PDF/)).toBeNull();
   });
 
   it('signs all pending tests and shows the summary, then refreshes the count', async () => {

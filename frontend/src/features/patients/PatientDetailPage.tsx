@@ -425,8 +425,8 @@ export default function PatientDetailPage() {
                               {cell.info.header === 'status' ? (
                                 <>
                                   {getStatusTag(cell.value as string)}
-                                  {exam?.examinationType === 'pap_test' && (
-                                    <span style={{ marginLeft: '0.25rem' }}>{getSignedTag(exam.isSigned)}</span>
+                                  {exam?.examinationType === 'pap_test' && getSignedTag(exam.isSigned, exam.status) && (
+                                    <span style={{ marginLeft: '0.25rem' }}>{getSignedTag(exam.isSigned, exam.status)}</span>
                                   )}
                                 </>
                               ) : cell.value}

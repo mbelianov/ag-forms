@@ -910,6 +910,21 @@ Downloads the stored signed PDF. Roles: `doctor`, `admin`, `viewer`.
 
 **Audit:** `PAP_PDF_DOWNLOADED`; `PAP_BLOB_MISSING_DETECTED` when `410` is returned.
 
+#### GET /examinations/:id/pdf-preview
+
+Renders a **preliminary, unsigned** PDF of a `pap_test` on demand, from the stored examination data, with the same `pdfmake` renderer as the signed PDF. The page carries an "UNSIGNED" watermark and the status line reads "UNSIGNED"; the signature block shows "Not signed". Roles: `doctor`, `admin`, `viewer`. Nothing is stored, signed or cached; no blob is written and the examination is not modified.
+
+**Response (200 OK):** binary body, **not** the JSON envelope. Headers: `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="{mrn}_{examDate}_UNSIGNED.pdf"`, `Content-Length`, plus the CORS headers.
+
+| Status | Meaning |
+|---|---|
+| 400 | Examination ID missing |
+| 401 / 403 | Not authenticated / role not allowed |
+| 404 | Examination not found, deleted, or not a `pap_test` |
+| 409 | The examination is already signed; use `GET /examinations/:id/pdf` |
+
+**Audit:** `PAP_PDF_DOWNLOADED` with `unsigned: true`.
+
 #### POST /examinations/:id/pdf
 
 Recreates the signed PDF of an already signed `pap_test` (for example after the blob was removed by the retention policy). Roles: `doctor`, `admin`. No request body. If the stored PDF is still readable it is returned unchanged; otherwise a new PDF is rendered from the stored data, signed again, stored, the signer fields are updated to the recreating user, and the PDF carries a "recreated" notice. Examination data and status do not change.
@@ -930,7 +945,7 @@ Recreates the signed PDF of an already signed `pap_test` (for example after the 
 
 #### POST /examinations/:id/email-report-zip
 
-Sends the stored signed PDF, inside a ZIP archive, from the **calling doctor's own mailbox** (see [email provider endpoints](#email-provider-endpoints)). Roles: `doctor`, `admin`. The existing `POST /examinations/:id/email-report` is unchanged and is not used for PAP tests.
+Sends a PDF, inside a ZIP archive, from the **calling doctor's own mailbox** (see [email provider endpoints](#email-provider-endpoints)). Roles: `doctor`, `admin`. For a **signed** test the stored signed PDF is sent. For an **unsigned** test a preliminary PDF is rendered on demand (as for `GET /examinations/:id/pdf-preview`), the attachment is named `{mrn}_{examDate}_UNSIGNED.zip` and the message body states that the report is preliminary and unsigned. The existing `POST /examinations/:id/email-report` is unchanged and is not used for PAP tests.
 
 ```json
 {
@@ -952,7 +967,7 @@ Sends the stored signed PDF, inside a ZIP archive, from the **calling doctor's o
 
 The ZIP contains one entry, `{mrn}_{examDate}.pdf`. The attachment (PDF and ZIP) is limited to 10 MB. Windows Explorer cannot open AES-encrypted ZIPs; recipients need an AES-capable tool (7-Zip, WinRAR); the message body says so.
 
-**Response (202 Accepted):** `data` = `{ message, recipient_email, delivery_status: "accepted", recipient_overridden, zip_encrypted }`. `accepted` means the provider's SMTP server accepted the message, not that it was delivered. After acceptance the server sets the examination status to `reviewed` (best effort; a failure there does not change the response).
+**Response (202 Accepted):** `data` = `{ message, recipient_email, delivery_status: "accepted", recipient_overridden, zip_encrypted }`. `accepted` means the provider's SMTP server accepted the message, not that it was delivered. After acceptance of a **signed** test the server sets the examination status to `reviewed` (best effort; a failure there does not change the response). Sending an unsigned test never changes the status.
 
 | Status | `error.code` | Meaning |
 |---|---|---|
@@ -961,7 +976,7 @@ The ZIP contains one entry, `{mrn}_{examDate}.pdf`. The attachment (PDF and ZIP)
 | 404 | `ERROR` | Examination or patient not found or deleted |
 | 409 | `EMAIL_PROVIDER_NOT_CONFIGURED` | The caller has no saved email provider |
 | 410 | `ERROR` | The signed PDF is no longer available; the stale reference is cleared. Recreate the PDF first |
-| 422 | `ERROR` | Examination is not a `pap_test` or is unsigned; no recipient email available; attachment over 10 MB |
+| 422 | `ERROR` | Examination is not a `pap_test`; no recipient email available; attachment over 10 MB |
 | 500 | `ERROR` | Email settings temporarily unavailable |
 | 502 | `EMAIL_AUTH_FAILED` / `EMAIL_CONNECTION_FAILED` / `EMAIL_REJECTED` | Same meaning as for `email-report` |
 

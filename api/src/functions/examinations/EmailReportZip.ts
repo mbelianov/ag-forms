@@ -29,6 +29,7 @@ import { ensureTableExists, getEntity, updateEntity } from '../../shared/storage
 import { validateEmailReportZip } from '../../shared/validation/validation';
 import { readPapPdf } from '../../shared/storage/papBlobService';
 import { dereferencePapBlob } from '../../shared/pdf/dereferencePapBlob';
+import { renderUnsignedPapPreview, unsignedPdfFileName } from '../../shared/pdf/renderUnsignedPapPreview';
 import {
     EMAIL_PROVIDER_PARTITION,
     USERS_TABLE,
@@ -149,11 +150,10 @@ export async function emailReportZip(request: HttpRequest, context: InvocationCo
             return errorResponse('This endpoint is only available for PAP test examinations', 422);
         }
 
-        if (!examination.isSigned) {
-            return errorResponse('Examination has not been signed yet', 422);
-        }
+        // CR-1: an unsigned test is emailed as a preliminary, watermarked report rendered on demand.
+        const isUnsigned = !examination.isSigned;
 
-        if (!examination.pdfBlobName) {
+        if (!isUnsigned && !examination.pdfBlobName) {
             return errorResponse('No PDF available for this examination', 410);
         }
 
@@ -173,21 +173,25 @@ export async function emailReportZip(request: HttpRequest, context: InvocationCo
             return errorResponse('No recipient email available', 422);
         }
 
-        // ── 6. Read PDF blob — must succeed before SMTP is opened ─────────────
-        const blobResult = await readPapPdf(examination.pdfBlobName);
-        if (blobResult.missing) {
-            // Self-heal (Story 12 AC6/AC7): clear the stale reference and audit once
-            await dereferencePapBlob(examination);
-            logPapBlobMissingDetected(user.userId, user.username, {
-                examinationId,
-                patientId: examination.patientId,
-                mrn: examination.mrn,
-                dereferenced: true
-            }).catch(() => { /* non-fatal */ });
-            return errorResponse('PDF is no longer available. Please recreate the PDF first.', 410);
+        // ── 6. Get the PDF — must succeed before SMTP is opened ───────────────
+        let pdfBuffer: Buffer;
+        if (isUnsigned) {
+            pdfBuffer = await renderUnsignedPapPreview(examination);
+        } else {
+            const blobResult = await readPapPdf(examination.pdfBlobName!);
+            if (blobResult.missing) {
+                // Self-heal (Story 12 AC6/AC7): clear the stale reference and audit once
+                await dereferencePapBlob(examination);
+                logPapBlobMissingDetected(user.userId, user.username, {
+                    examinationId,
+                    patientId: examination.patientId,
+                    mrn: examination.mrn,
+                    dereferenced: true
+                }).catch(() => { /* non-fatal */ });
+                return errorResponse('PDF is no longer available. Please recreate the PDF first.', 410);
+            }
+            pdfBuffer = (blobResult as { missing: false; buffer: Buffer; contentType: string }).buffer;
         }
-
-        const pdfBuffer = (blobResult as { missing: false; buffer: Buffer; contentType: string }).buffer;
         const pdfSizeKB = Math.round(pdfBuffer.length / 1024);
 
         if (pdfBuffer.length > MAX_ATTACHMENT_BYTES) {
@@ -235,7 +239,9 @@ export async function emailReportZip(request: HttpRequest, context: InvocationCo
         }
 
         // ── 10. Build ZIP in memory ───────────────────────────────────────────
-        const pdfFileName = defaultFileName(examination.mrn, examination.examDate);
+        const pdfFileName = isUnsigned
+            ? unsignedPdfFileName(examination.mrn, examination.examDate)
+            : defaultFileName(examination.mrn, examination.examDate);
         const zipBuffer = await buildZipBuffer(pdfBuffer, pdfFileName, zipPassword);
         const zipSizeKB = Math.round(zipBuffer.length / 1024);
 
@@ -249,13 +255,17 @@ export async function emailReportZip(request: HttpRequest, context: InvocationCo
 
         // Story 6 AC5: the body states that the attachment is a ZIP and, when encrypted,
         // that the password was provided separately and an AES-capable tool is required.
+        const reportKind = isUnsigned ? 'preliminary, UNSIGNED report' : 'signed report';
         const zipNote = encryptZip && zipPassword
-            ? 'The attached file is a ZIP archive containing the signed report (PDF). '
+            ? `The attached file is a ZIP archive containing the ${reportKind} (PDF). `
                 + 'The ZIP is password-protected with AES-256 encryption; the password has been provided to you separately. '
                 + 'To open it, use an AES-capable tool such as 7-Zip or WinRAR (Windows Explorer cannot open AES-encrypted ZIP files).'
-            : 'The attached file is a ZIP archive containing the signed report (PDF).';
+            : `The attached file is a ZIP archive containing the ${reportKind} (PDF).`;
+        const unsignedNote = isUnsigned
+            ? 'This report has NOT been signed yet. It is preliminary and may change before the final, signed report is issued.\n\n'
+            : '';
         const baseMessage = message?.trim() ? `${message.trim()}\n\n` : '';
-        const emailBody = `${baseMessage}${zipNote}\n\n${footer}`;
+        const emailBody = `${baseMessage}${unsignedNote}${zipNote}\n\n${footer}`;
 
         const zipFileName = pdfFileName.replace(/\.pdf$/i, '.zip');
 
@@ -310,8 +320,11 @@ export async function emailReportZip(request: HttpRequest, context: InvocationCo
         }
 
         // ── 15. Set status → reviewed (best-effort, non-fatal) ────────────────
+        // CR-1: only a signed test moves to reviewed; an unsigned preview never changes the status.
         try {
-            const freshExam = await getEntity<Examination & { etag: string }>(EXAMINATIONS_TABLE, 'EXAM', examinationId);
+            const freshExam = isUnsigned
+                ? null
+                : await getEntity<Examination & { etag: string }>(EXAMINATIONS_TABLE, 'EXAM', examinationId);
             if (freshExam && !freshExam.isDeleted && freshExam.status !== 'reviewed') {
                 await updateEntity(EXAMINATIONS_TABLE, { ...freshExam, status: 'reviewed' } as any);
 
@@ -347,7 +360,8 @@ export async function emailReportZip(request: HttpRequest, context: InvocationCo
             recipientOverridden,
             zipEncrypted: encryptZip,
             pdfSizeKB,
-            deliveryStatus: 'accepted'
+            deliveryStatus: 'accepted',
+            unsigned: isUnsigned
         });
 
         context.log('PAP ZIP email accepted:', {

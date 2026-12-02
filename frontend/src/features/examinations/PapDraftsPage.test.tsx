@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { Examination, Patient } from '../../types';
 
 const examServiceMock = vi.hoisted(() => ({ getExaminations: vi.fn() }));
@@ -47,6 +47,27 @@ function renderPage() {
   );
 }
 
+/** Shows the path and router state of whatever route the page navigated to. */
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="location">
+      {location.pathname}|{(location.state as { returnTo?: string } | null)?.returnTo ?? ''}
+    </div>
+  );
+}
+
+function renderPageWithRoutes() {
+  return render(
+    <MemoryRouter initialEntries={['/examinations/pap-drafts']}>
+      <Routes>
+        <Route path="/examinations/pap-drafts" element={<PapDraftsPage />} />
+        <Route path="*" element={<LocationProbe />} />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
 beforeEach(() => {
   examServiceMock.getExaminations.mockReset();
   patientServiceMock.searchPatients.mockReset();
@@ -66,6 +87,20 @@ describe('PapDraftsPage', () => {
     expect(call).toMatchObject({ examinationType: 'pap_test', status: 'draft', pageSize: 100 });
     expect(call.from_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(call.to_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('opens a draft in edit mode (with a way back to the list) when the row is clicked', async () => {
+    route({ main: [exam('1', 'Иванова')] });
+    renderPageWithRoutes();
+    fireEvent.click(await screen.findByText('Иванова'));
+    expect((await screen.findByTestId('location')).textContent).toBe('/examinations/1/edit|/examinations/pap-drafts');
+  });
+
+  it('opens a draft in edit mode through the row Edit button', async () => {
+    route({ main: [exam('7', 'Петрова')] });
+    renderPageWithRoutes();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit PAP test MRN-7' }));
+    expect((await screen.findByTestId('location')).textContent).toBe('/examinations/7/edit|/examinations/pap-drafts');
   });
 
   it('shows an empty message when there are no drafts', async () => {

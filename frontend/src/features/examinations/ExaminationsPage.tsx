@@ -666,8 +666,10 @@ export default function ExaminationsPage() {
                             return (
                               <TableCell key={cell.id}>
                                 {getStatusTag(cell.value as string)}
-                                {originalRow?.isPap && (
-                                  <span style={{ marginLeft: '0.25rem' }}>{getSignedTag(originalRow.isSigned)}</span>
+                                {originalRow?.isPap && getSignedTag(originalRow.isSigned, cell.value as string) && (
+                                  <span style={{ marginLeft: '0.25rem' }}>
+                                    {getSignedTag(originalRow.isSigned, cell.value as string)}
+                                  </span>
                                 )}
                               </TableCell>
                             );

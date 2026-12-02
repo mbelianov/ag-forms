@@ -2,7 +2,7 @@
  * Integration tests for POST /v1/examinations/{id}/email-report-zip (T7)
  *
  * Uses an injected fake transport so no real network connections are opened.
- * Covers: auth, pap_test type guard, isSigned guard, blob missing (410),
+ * Covers: auth, pap_test type guard, unsigned (CR-1) report, blob missing (410),
  * encrypted ZIP happy path, plain ZIP happy path, password too short,
  * missing password when encrypt_zip=true, oversize ZIP, no recipient, 
  * SMTP failure, status→reviewed after success, audit event.
@@ -16,6 +16,15 @@ declare const beforeAll: any;
 declare const afterAll: any;
 declare const beforeEach: any;
 declare const afterEach: any;
+
+// pdfmake (via fontkit) is ESM and cannot be loaded by Jest — the unsigned
+// preview path renders through the mocked renderer instead.
+jest.mock('../../shared/pdf/papPdfRenderer', () => ({
+    renderPapPdf: jest.fn().mockResolvedValue({
+        buffer: Buffer.from('%PDF-1.4\n%unsigned-preview\n'),
+        sha256: 'a'.repeat(64)
+    })
+}));
 
 import { emailReportZip } from '../../functions/examinations/EmailReportZip';
 import { saveEmailProvider } from '../../functions/profile/SaveEmailProvider';
@@ -266,35 +275,6 @@ describe('POST /v1/examinations/{id}/email-report-zip (T7)', () => {
             expect(factory).not.toHaveBeenCalled();
         });
 
-        test('examination not signed — 422 before SMTP', async () => {
-            const { token } = await createTestUser('doctor');
-            const { factory } = installFakeTransport(jest.fn());
-            const patient = await createTestPatient();
-
-            // Create unsigned pap_test exam
-            const { v4: uuidv4 } = require('uuid');
-            const exId = uuidv4();
-            const now = new Date().toISOString();
-            const reverseTicks = 9999999999999 - Date.now();
-            const rk = `${reverseTicks}_${exId}`;
-            const { generateMRN } = require('../../shared/mrn/mrnGenerator');
-            const mrn = await generateMRN(patient.name);
-            const baseFields = {
-                examinationId: exId, mrn, patientId: patient.patientId, patientName: patient.name,
-                examDate: now, examinationType: 'pap_test', status: 'completed',
-                data: JSON.stringify({ fetuses: [{ index: 0 }] }), primaryRowKey: rk,
-                createdAt: now, updatedAt: now, isDeleted: false, isSigned: false
-            };
-            await getTableClient('Examinations').createEntity({ ...baseFields, partitionKey: `PATIENT_${patient.patientId}`, rowKey: rk });
-            await getTableClient('Examinations').createEntity({ ...baseFields, partitionKey: 'EXAM', rowKey: exId });
-
-            const res = await send(token, exId, { encrypt_zip: false });
-
-            expect(res.status).toBe(422);
-            expect(parseBody(res).error.message).toContain('signed');
-            expect(factory).not.toHaveBeenCalled();
-        });
-
         test('blob missing (410) — before SMTP', async () => {
             const { token } = await createTestUser('doctor');
             const { factory } = installFakeTransport(jest.fn());
@@ -352,6 +332,88 @@ describe('POST /v1/examinations/{id}/email-report-zip (T7)', () => {
 
             expect(res.status).toBe(410);
             expect(factory).not.toHaveBeenCalled();
+        });
+    });
+
+    // ── CR-1: unsigned (draft / completed) tests ─────────────────────────────
+
+    describe('unsigned test (CR-1)', () => {
+        async function createUnsignedPapExamination(patient: any, status: 'draft' | 'completed'): Promise<any> {
+            const { v4: uuidv4 } = require('uuid');
+            const { generateMRN } = require('../../shared/mrn/mrnGenerator');
+            const exId = uuidv4();
+            const now = new Date().toISOString();
+            const rk = `${9999999999999 - Date.now()}_${exId}`;
+            const mrn = await generateMRN(patient.name);
+            const baseFields = {
+                examinationId: exId, mrn, patientId: patient.patientId, patientName: patient.name,
+                examDate: now, examinationType: 'pap_test', status,
+                data: JSON.stringify({ fetuses: [{ index: 0, pap: { specimenAdequacy: 'Satisfactory' } }] }),
+                primaryRowKey: rk, createdAt: now, updatedAt: now, isDeleted: false, isSigned: false
+            };
+            await getTableClient('Examinations').createEntity({ ...baseFields, partitionKey: `PATIENT_${patient.patientId}`, rowKey: rk });
+            await getTableClient('Examinations').createEntity({ ...baseFields, partitionKey: 'EXAM', rowKey: exId });
+            return { ...baseFields };
+        }
+
+        test.each(['draft', 'completed'] as const)(
+            '%s: 202, _UNSIGNED zip, unsigned note in the body, status unchanged, no blob access',
+            async (status: 'draft' | 'completed') => {
+                const { token } = await createTestUser('doctor');
+                await save(token, googleProviderBody());
+                const { sendMail } = installFakeTransport(jest.fn().mockResolvedValue({}));
+                const patient = await createTestPatient();
+                const exam = await createUnsignedPapExamination(patient, status);
+                const { blobClient, mockBlockBlob } = buildMockBlobClient(MINIMAL_PDF);
+                _setBlobServiceClientForTest(blobClient);
+
+                const res = await send(token, exam.examinationId, { encrypt_zip: true, zip_password: 'SecurePass1' });
+
+                expect(res.status).toBe(202);
+                expect(sendMail).toHaveBeenCalledTimes(1);
+                const message: any = (sendMail.mock.calls[0] as any[])[0];
+                expect(message.attachments[0].filename).toMatch(/_UNSIGNED\.zip$/);
+                expect(message.attachments[0].content.slice(0, 2).toString('hex')).toBe('504b'); // PK
+                expect(message.text).toContain('NOT been signed');
+                expect(message.text).toContain('preliminary, UNSIGNED report');
+                expect(message.text).not.toContain('SecurePass1');
+                expect(mockBlockBlob.download).not.toHaveBeenCalled();
+
+                // the status is never advanced by an unsigned email
+                const examRow = await getTableClient('Examinations').getEntity<any>('EXAM', exam.examinationId);
+                expect(examRow.status).toBe(status);
+                expect(examRow.isSigned).toBe(false);
+                const primaryRow = await getTableClient('Examinations').getEntity<any>(
+                    `PATIENT_${patient.patientId}`, exam.primaryRowKey
+                );
+                expect(primaryRow.status).toBe(status);
+                expect(await listAudit('PAP_STATUS_REVIEWED')).toHaveLength(0);
+
+                // audit flags the unsigned report
+                const events = await listAudit('PAP_ZIP_EMAIL_SENT');
+                expect(events).toHaveLength(1);
+                expect(JSON.parse(events[0].details).unsigned).toBe(true);
+            }
+        );
+
+        test('a signed test keeps the signed wording and no unsigned flag', async () => {
+            const { token } = await createTestUser('doctor');
+            await save(token, googleProviderBody());
+            const { sendMail } = installFakeTransport(jest.fn().mockResolvedValue({}));
+            const patient = await createTestPatient();
+            const exam = await createSignedPapExamination(patient.patientId, 'pap/id/file.pdf');
+            const { blobClient } = buildMockBlobClient(MINIMAL_PDF);
+            _setBlobServiceClientForTest(blobClient);
+
+            const res = await send(token, exam.examinationId, { encrypt_zip: false });
+
+            expect(res.status).toBe(202);
+            const message: any = (sendMail.mock.calls[0] as any[])[0];
+            expect(message.attachments[0].filename).not.toContain('UNSIGNED');
+            expect(message.text).toContain('containing the signed report');
+            expect(message.text).not.toContain('NOT been signed');
+            const events = await listAudit('PAP_ZIP_EMAIL_SENT');
+            expect(JSON.parse(events[0].details).unsigned).toBeUndefined();
         });
     });
 

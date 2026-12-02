@@ -591,6 +591,8 @@ export const logPapPdfDownloaded = async (
         examinationId: string;
         patientId: string;
         mrn: string;
+        /** CR-1: true for the on-demand preview of an unsigned test (omitted for signed PDFs). */
+        unsigned?: boolean;
     }
 ): Promise<void> => {
     await logAuditEvent(
@@ -599,7 +601,8 @@ export const logPapPdfDownloaded = async (
         {
             examinationId: details.examinationId,
             patientId: details.patientId,
-            mrn: details.mrn
+            mrn: details.mrn,
+            ...(details.unsigned ? { unsigned: true } : {})
         },
         username
     );
@@ -625,6 +628,8 @@ export const logPapZipEmailSent = async (
         zipEncrypted: boolean;
         pdfSizeKB: number;
         deliveryStatus: string;
+        /** CR-1: true when the attachment was the unsigned preview (omitted for signed reports). */
+        unsigned?: boolean;
     }
 ): Promise<void> => {
     await logAuditEvent(
@@ -638,7 +643,8 @@ export const logPapZipEmailSent = async (
             recipientOverridden: details.recipientOverridden,
             zipEncrypted: details.zipEncrypted,
             pdfSizeKB: details.pdfSizeKB,
-            deliveryStatus: details.deliveryStatus
+            deliveryStatus: details.deliveryStatus,
+            ...(details.unsigned ? { unsigned: true } : {})
         },
         username
     );

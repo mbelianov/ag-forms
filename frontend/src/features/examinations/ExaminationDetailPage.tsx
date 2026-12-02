@@ -264,7 +264,7 @@ export default function ExaminationDetailPage() {
             </Button>
             {/* pap_test print/email use the stored signed PDF — not the client-side jspdf flow */}
             {isPap && (
-              <PapReportActions report={papReport} canEdit={canEdit} status={examination.status} />
+              <PapReportActions report={papReport} canEdit={canEdit} />
             )}
             {!isPap && <PrintButton examination={examination} />}
             {/* TASK-021: Email report — admin/doctor only */}
@@ -296,7 +296,15 @@ export default function ExaminationDetailPage() {
 
         {/* Status Bar — three-column grid: Date | MRN | Status */}
         <Tile style={{ backgroundColor: '#f4f4f4', padding: '1.5rem' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', alignItems: 'start' }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(3, 1fr)',
+              gap: '1rem',
+              alignItems: 'start',
+              ...(isPap ? { textAlign: 'left' } : {}),
+            }}
+          >
             {/* Cell 1: Examination Date + Type */}
             <div>
               <div style={{ fontSize: '0.875rem', color: '#525252', marginBottom: '0.5rem' }}>
@@ -322,7 +330,9 @@ export default function ExaminationDetailPage() {
             <div>
               <div style={{ fontSize: '0.875rem', color: '#525252', marginBottom: '0.5rem' }}>Status</div>
               {getStatusTag(examination.status)}
-              {isPap && <span style={{ marginLeft: '0.5rem' }}>{getSignedTag(examination.isSigned)}</span>}
+              {isPap && getSignedTag(examination.isSigned, examination.status) && (
+                <span style={{ marginLeft: '0.5rem' }}>{getSignedTag(examination.isSigned, examination.status)}</span>
+              )}
             </div>
           </div>
         </Tile>
@@ -429,7 +439,7 @@ export default function ExaminationDetailPage() {
             Back to Patient
           </Button>
           {isPap && (
-            <PapReportActions report={papReport} canEdit={canEdit} status={examination.status} />
+            <PapReportActions report={papReport} canEdit={canEdit} />
           )}
           {!isPap && <PrintButton examination={examination} />}
           {!isPap && canEdit && <EmailReportButton examination={examination} />}

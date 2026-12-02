@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { Breadcrumb, BreadcrumbItem, InlineNotification, Button } from '@carbon/react';
 import { ArrowLeft } from '@carbon/icons-react';
 import ExaminationForm from './ExaminationForm';
@@ -14,6 +14,14 @@ import type { Examination, UpdateExaminationRequest, Patient } from '../../types
 export default function EditExaminationPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
+  // Set by the PAP drafts list; only an app-internal path is honoured (no open redirect).
+  const requestedReturn = (location.state as { returnTo?: unknown } | null)?.returnTo;
+  const returnTo =
+    typeof requestedReturn === 'string' && requestedReturn.startsWith('/') && !requestedReturn.startsWith('//')
+      ? requestedReturn
+      : null;
+  const afterEditPath = returnTo ?? `/examinations/${id}`;
   const [examination, setExamination] = useState<Examination | null>(null);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -72,12 +80,12 @@ export default function EditExaminationPage() {
       `Examination for ${updatedExamination.patientName} updated successfully.`
     );
     setTimeout(() => {
-      navigate(`/examinations/${id}`);
+      navigate(afterEditPath);
     }, 1200);
   };
 
   const handleCancel = () => {
-    navigate(`/examinations/${id}`);
+    navigate(afterEditPath);
   };
 
   const handleBack = () => {

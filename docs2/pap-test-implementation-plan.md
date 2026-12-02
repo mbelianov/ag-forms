@@ -413,6 +413,97 @@ Each sub-task is independent enough to be implemented and reviewed on its own. C
   4. Run `cd api && npm test` and frontend `npm test` / `npm run lint` / `npm run build`.
 - **Acceptance Criteria:** all suites green with no new warnings; docs reflect new endpoints and settings.
 - **Status:** `[x] done` — 28 Nov 2026 (steps 1 and 2 are **open**: they need a person with Windows Explorer / WinRAR and a deployed instance, so they could not be run here). **Step 1 (O-15):** not run; open in [`PAP-TEST-USER-STORIES.md`](PAP-TEST-USER-STORIES.md), test cases TC-PAP-009 / TC-PAP-010. **Step 2 (O-16):** not run; needs a deployed instance (and the real provider for the 3 s target, KI-015); open. The T14 leftovers (placeholder icons, 50 rows on 4G, real-phone install and offline check) are recorded as KI-023. **Step 3, documentation:** [`01`](01-architecture-overview.md) (PAP and PWA features, Blob Storage), [`02`](02-database-design.md) (`pap-pdfs` container, tags, server-controlled PAP fields), [`03`](03-security-architecture.md) (QES provider, stored PDF, ZIP, PWA no-PHI-caching, PAP audit events), [`04`](04-api-specification.md) (`sign`, `GET`/`POST pdf`, `email-report-zip`, `examination_type` and `is_signed` filters), [`05`](05-deployment-guide.md) (`QES_MOCK_*`, PWA/service-worker deployment, the `workbox-build` audit override), [`06`](06-local-dev-setup.md) (Azurite blob, mock failure injection, `vite preview` on port 4173), [`TEST-CASES.md`](TEST-CASES.md) (section 9, TC-PAP-001..016, 210 cases total) and [`AGENTS.md`](../AGENTS.md) (stale `SECTION_VISIBILITY` sentence replaced; PAP and PWA conventions added). Statements in the docs were checked against the code; the API doc states that completed/signed tests are still editable (KI-017). **Step 4, validation:** `cd api && npm test` 29 suites / 607 tests pass; frontend `tsc -b` clean, `npm run lint` clean, `vitest run` 20 files / 233 tests pass, `vite build` succeeds (precache 20 entries, about 4.2 MB; the 1.4 MB main-chunk size warning is pre-existing); `npm audit` is 0 in `api/` and `frontend/`. The API suite prints an expected-throw stack trace from `emailCrypto.test.ts`; no test fails.
+---
+
+## 5a. Change request CR-1 — lab-specialist UX changes (T16–T21)
+
+Five requirements from the product owner after the first end-to-end review:
+
+1. A PAP test opened from the Draft PAP Tests list opens directly in **edit mode**; from the patient details exam list or the all-exams list it still opens in the **details view**.
+2. **Print and Email** are available for non-completed / unsigned tests.
+3. A **draft** shows only "Draft" (never "Awaiting signature").
+4. Field labels in the header, Collection and Cytology sections of the PAP details view are **left-aligned** (PAP only; prenatal views are not touched).
+5. "Sign completed" first shows the **list of tests that would be signed**; each entry opens its PDF in a modal and has an **include/exclude** selector.
+
+**Decisions (product owner):**
+
+| # | Decision |
+|---|---|
+| CR1-D1 | Unsigned PDFs are rendered **server-side** with the same `pdfmake` renderer in an `unsigned` (preview) mode; nothing is stored, signed or audited as a signature. The client-side `jspdf` renderer is **not** used for `pap_test` (Story 9 AC1 unchanged). |
+| CR1-D2 | New endpoint `GET /v1/examinations/{id}/pdf-preview` (roles incl. `viewer`, as for the signed PDF). Signed tests are rejected with 409 (use `/pdf`). |
+| CR1-D3 | `POST /v1/examinations/{id}/email-report-zip` accepts unsigned tests: the attachment is rendered on demand, the file name gets the suffix `_UNSIGNED`, and the mail body states that the report is preliminary and unsigned. **No confirmation checkbox.** |
+| CR1-D4 | **Only signed tests move to `reviewed`.** Emailing an unsigned test never changes its status. |
+| CR1-D5 | Opening a draft from the drafts list passes `returnTo = /examinations/pap-drafts`; Cancel and save-success on the edit page return there. |
+| CR1-D6 | The existing generic `POST /v1/examinations/{id}/email-report` endpoint is **not touched**. |
+| CR1-D7 | Selection in the sign-review dialog is not persisted; excluded tests stay `completed` and unsigned and remain in the pending count. |
+| CR1-D8 | The PDF modal uses a blob URL in an `<iframe>` (CSP `frame-src 'self' blob:`), with an "Open in new tab" fallback. No pdf.js dependency. |
+
+#### T16 — Status-aware signature tag and left-aligned labels (Requirements 3, 4)
+**Priority:** P1 · **Size:** S · **Depends on:** —
+
+- **Todo List:**
+  1. `getSignedTag(isSigned, status)`: no tag for `draft`; "Awaiting signature" only for unsigned `completed`/`reviewed`-less states; "Signed" when signed. Update the four call sites (`ExaminationDetailPage`, `PatientDetailPage`, `ExaminationsPage`, `PapExaminationDetail`).
+  2. `PapExaminationDetail`: a draft shows "—" in the Signature tile.
+  3. Left-align labels (and tiles) of the header, Collection and Cytology sections in `PapExaminationDetail` (cause: `#root { text-align: center }` is inherited).
+- **Acceptance Criteria:** a draft shows only "Draft" in all views; labels are left-aligned in the PAP details view; prenatal views are unchanged.
+- **Status:** `[x] done` — 30 Nov 2026. `getSignedTag(isSigned, status)` returns no tag for a draft; the Signature tile of a draft shows "—"; the four call sites are updated. The PAP detail labels and tiles carry an explicit `textAlign: 'left'`. Prenatal views untouched. Verified under `swa start`.
+
+#### T17 — Drafts list opens edit mode (Requirement 1)
+**Priority:** P1 · **Size:** S · **Depends on:** —
+
+- **Todo List:**
+  1. `PapDraftsPage`: row click and the row button navigate to `/examinations/{id}/edit` with `state.returnTo = '/examinations/pap-drafts'`; the button is renamed "Edit".
+  2. `EditExaminationPage`: Cancel and save-success go to `returnTo` when it is set (otherwise to the detail view as today).
+  3. Patient detail and all-exams list stay unchanged (details view).
+- **Acceptance Criteria:** drafts list → edit form; other lists → details view; after save or cancel the user is back on the drafts list.
+- **Status:** `[x] done` — 30 Nov 2026. The drafts list (row and "Edit" button) opens `/examinations/{id}/edit` with `state.returnTo`; Cancel and save-success return to the drafts list. Patient detail and all-exams list still open the details view. Verified under `swa start`.
+
+#### T18 — Backend: unsigned preview, unsigned ZIP email (Requirement 2, 5)
+**Priority:** P1 · **Size:** M · **Depends on:** T5, T6, T7
+
+- **Todo List:**
+  1. `papPdfRenderer`: `unsigned` mode (watermark "НЕПОДПИСАН / UNSIGNED", status in the header, "Not signed" instead of the signature block, no mock-signature marker, no signer data).
+  2. New function `GetPapPdfPreview.ts` (`GET v1/examinations/{id}/pdf-preview`): auth, same roles as `GetPapPdf`, `pap_test` only, not deleted, `isSigned=false` else 409; `pdfResponse()` with a `_UNSIGNED` file name. No blob access.
+  3. `EmailReportZip.ts`: unsigned branch (render preview → ZIP, `_UNSIGNED` file and mail text); signed path unchanged; `reviewed` is set **only** for signed tests; audit entry flags an unsigned report (no PHI, no password).
+  4. Tests: preview 200/409/404/401/403, viewer allowed, watermark present, unsigned email 202 with status unchanged, signed email unchanged, renderer unit tests.
+  5. `/email-report` is **not** modified.
+- **Acceptance Criteria:** an unsigned PDF can be previewed and emailed; nothing is persisted; signed behaviour and status rules are unchanged; api suite green.
+- **Status:** `[x] done` — 30 Nov 2026. `unsigned` mode in `papPdfRenderer`, `renderUnsignedPapPreview.ts`, `GetPapPdfPreview.ts`, unsigned branch in `EmailReportZip.ts` (status changes only for signed tests), audit `unsigned` flag; `/email-report` untouched. **Bug fixed on the way:** `buildDocDefinition` read `examination.data.fetuses` from the raw Table Storage entity, where `data` is a JSON **string**, so every cytology field printed as "—" — this also affected signed PDFs and ZIP e-mails (the mocked tests passed objects and could not catch it). It now uses `deserializeExaminationData`; a regression test was added. API suites that reach the renderer mock it (`jest.mock`), because Jest cannot load real `pdfmake` (ESM fontkit).
+
+#### T19 — Frontend: Print and Email for unsigned tests (Requirement 2)
+**Priority:** P1 · **Size:** M · **Depends on:** T18
+
+- **Todo List:**
+  1. `examinationService.getPapPdfPreview(id)`.
+  2. `usePapReport`: print uses `/pdf-preview` for unsigned tests, `/pdf` for signed ones.
+  3. `PapReportActions`: Print enabled for every state (viewer included); Email enabled for admin/doctor; "Mark as reviewed" and "Recreate PDF" stay signed-only; remove the "Awaiting signature" hint from the disabled state.
+  4. `PapEmailModal`: for unsigned tests show an info text that the report is preliminary and unsigned; no checkbox.
+- **Acceptance Criteria:** Print and Email work for draft, completed and signed tests; status is never changed by an unsigned email.
+- **Status:** `[x] done` — 30 Nov 2026. `examinationService.getPapPdfPreview`; `usePapReport` prints the preview for unsigned tests; `PapReportActions` enables Print (all roles) and Email (doctor/admin) in every state and no longer takes `status`; `PapEmailModal` shows the preliminary/unsigned note. Verified under `swa start` (draft details: Print and Email enabled).
+
+#### T20 — Frontend: sign-completed review dialog (Requirement 5)
+**Priority:** P1 · **Size:** L · **Depends on:** T18, T19
+
+- **Todo List:**
+  1. `BulkSignControl`: `loadPending` returns full examinations (sorted with `sortPapDrafts`) instead of `{examinationId, mrn}`.
+  2. New `BulkSignReviewModal`: table with include checkbox (default all included, select-all), MRN, patient, collection date, a "View PDF" link per row, footer "N of M selected will be signed as {user}", "Sign (N)" disabled at 0.
+  3. PDF view inside the same modal ("Back to list"), blob URL revoked on close, "Open in new tab" fallback; `staticwebapp.config.json` gets `frame-src 'self' blob:` (both CSP entries).
+  4. `start()` receives only the selected items; the pending list is re-read on confirm as today.
+- **Acceptance Criteria:** nothing is signed before the list is confirmed; excluded tests are not signed; each entry shows its PDF; verified under `swa start` (the Vite dev server has no CSP).
+- **Status:** `[x] done` — 30 Nov 2026. New `BulkSignReviewModal.tsx`, rewritten `BulkSignControl.tsx`; the pending list is re-read on confirm and intersected with the ticked ids. CSP `frame-src 'self' blob:` in both entries of `staticwebapp.config.json`. Verified under `swa start`: PDF renders in the iframe under the real CSP, "Back to list" keeps the selection, excluding one test sent only the included id to `/sign`. Real signing could not be completed locally because Azurite rejects the Blob API version (KI-026); signing is covered by the mocked tests.
+
+#### T21 — Tests, documentation and validation for CR-1
+**Priority:** P2 · **Size:** M · **Depends on:** T16–T20
+
+- **Todo List:**
+  1. Adapt tests that encode the old behaviour: `PapReport.test.tsx` (disabled Print/Email), `PapExaminationForm.test.tsx` (Awaiting signature), `emailReportZip.test.ts` (unsigned → 422), `BulkSign.test.tsx`, `PapDraftsPage` navigation.
+  2. New tests: tag matrix, selection logic, `start()` with the selected subset, PDF view open/close, edit-mode navigation and `returnTo`.
+  3. Amend the user stories (Story 2 AC2, Story 5 AC2, Story 6 AC2, Story 8 AC10, Story 9 AC4/AC5) and update `01`–`06`, `TEST-CASES.md` and `AGENTS.md` once the behaviour is real.
+  4. Run `cd api && npm test`, `tsc`, and frontend `tsc -b`, `npm run lint`, `vitest run`, `npm run build`; manual check under `swa start` (CSP, iframe, alignment).
+- **Acceptance Criteria:** all suites green with no new warnings; docs reflect the new endpoint and behaviour.
+- **Status:** `[x] done` — 30 Nov 2026. Tests adapted and added (`PapReport`, `PapExaminationForm`, `PapDraftsPage`, `BulkSign`, `emailReportZip`, `papSignPdf`, `papPdfRenderer`). Docs updated: user stories (Story 2 AC2, 5 AC2, 6 AC2/3/5/7, 8 AC10, 9 AC4/5/6), `03`, `04`, `05`, `TEST-CASES.md` (TC-PAP-003/007/011 amended, TC-PAP-017..019 added, 213 cases), `AGENTS.md`; `01`/`02` need no change (no PAP-flow details at that level). New known issues: KI-025 (preview can differ from the later signed PDF), KI-026 (local Azurite Blob API version). **Validation:** `cd api && npm test` 29 suites / 625 tests pass, `tsc --noEmit` clean; frontend `tsc -b` clean, `npm run lint` clean, `vitest run` 20 files / 252 tests pass, `npm run build` succeeds.
+
+
 
 ---
 

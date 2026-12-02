@@ -44,7 +44,7 @@ jest.mock('os', () => ({
     tmpdir: () => '/tmp'
 }));
 
-import { renderPapPdf } from '../../shared/pdf/papPdfRenderer';
+import { renderPapPdf, UNSIGNED_WATERMARK } from '../../shared/pdf/papPdfRenderer';
 import type { PapPdfInput } from '../../shared/pdf/papPdfRenderer';
 import { MOCK_SIGNATURE_MARKER } from '../../shared/qes/mockQesProvider';
 
@@ -179,6 +179,16 @@ describe('renderPapPdf', () => {
         expect(docText(capturedDocDef)).toContain('Liquid-based cytology');
     });
 
+    test('reads the cytology data when Table Storage returns `data` as a JSON string', async () => {
+        const input = makeInput();
+        const raw = { ...(input.examination as any), data: JSON.stringify((input.examination as any).data) };
+        await renderPapPdf({ ...input, examination: raw });
+        const text = docText(capturedDocDef);
+        expect(text).toContain('Satisfactory');
+        expect(text).toContain('NILM');
+        expect(text).toContain('Liquid-based cytology');
+    });
+
     test('includes specimenAdequacy', async () => {
         await renderPapPdf(makeInput());
         expect(docText(capturedDocDef)).toContain('Satisfactory');
@@ -233,6 +243,59 @@ describe('renderPapPdf', () => {
     test('renders blank signature line when no signer provided', async () => {
         await renderPapPdf(makeInput({ signerName: undefined, signedAt: undefined }));
         expect(docText(capturedDocDef)).toContain('___');
+    });
+
+    // ── Unsigned preview (CR-1) ────────────────────────────────────────────────
+
+    describe('unsigned preview', () => {
+        const unsignedInput = () => makeInput({
+            unsigned: true,
+            signerName: undefined,
+            signedAt: undefined,
+            signatureProvider: undefined
+        });
+
+        test('adds a watermark with the unsigned text', async () => {
+            await renderPapPdf(unsignedInput());
+            expect(capturedDocDef.watermark).toBeTruthy();
+            expect(capturedDocDef.watermark.text).toBe(UNSIGNED_WATERMARK);
+        });
+
+        test('shows the examination status next to the unsigned notice in the header', async () => {
+            const input = unsignedInput();
+            input.examination.status = 'draft';
+            await renderPapPdf(input);
+            expect(docText(capturedDocDef)).toContain('Статус / Status: draft');
+        });
+
+        test('prints "Not signed" instead of the signature block', async () => {
+            await renderPapPdf(unsignedInput());
+            const text = docText(capturedDocDef);
+            expect(text).toContain('Not signed');
+            expect(text).not.toContain('Signed by');
+            expect(text).not.toContain('___');
+        });
+
+        test('never prints signer data or the mock-signature marker, even if they are passed in', async () => {
+            await renderPapPdf(makeInput({ unsigned: true }));
+            const text = docText(capturedDocDef);
+            expect(text).not.toContain(MOCK_SIGNATURE_MARKER);
+            expect(text).not.toContain('Д-р Петров Иван');
+            expect(text).not.toContain('Signed by');
+        });
+
+        test('still renders the cytology content', async () => {
+            await renderPapPdf(unsignedInput());
+            const text = docText(capturedDocDef);
+            expect(text).toContain('Иванова Мария');
+            expect(text).toContain('NILM');
+        });
+
+        test('a signed render has no watermark and no unsigned wording', async () => {
+            await renderPapPdf(makeInput());
+            expect(capturedDocDef.watermark).toBeUndefined();
+            expect(docText(capturedDocDef)).not.toContain('Not signed');
+        });
     });
 
     // ── Missing pap fields ─────────────────────────────────────────────────────

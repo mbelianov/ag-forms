@@ -1,17 +1,20 @@
 /**
- * BulkSignControl.tsx — "Sign completed (N)" button with confirmation (T12 / Story 5 AC1–2).
+ * BulkSignControl.tsx — "Sign completed (N)" button + review dialog (T12 / Story 5, CR-1).
  * N = PAP tests with status=completed and isSigned=false (`is_signed=false` list filter).
+ * The dialog lists those tests; the specialist can exclude any of them and view their preliminary PDF
+ * before the run starts. Only the tests still ticked are signed.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Button, InlineLoading, Modal } from '@carbon/react';
+import { Button } from '@carbon/react';
 import { examinationService } from '../../services/examinationService';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBulkSign } from '../../contexts/BulkSignContext';
-import { loadAllPages, PAP_PAGE_SIZE } from '../../utils/papDraftList';
-import type { SignItem } from '../../utils/papBulkSign';
+import { loadAllPages, PAP_PAGE_SIZE, sortPapDrafts } from '../../utils/papDraftList';
+import type { Examination } from '../../types';
+import BulkSignReviewModal from './BulkSignReviewModal';
 
 /** Load every pending (completed, unsigned) PAP test; the count is not limited by one page. */
-async function loadPending(signal?: AbortSignal): Promise<SignItem[]> {
+async function loadPending(signal?: AbortSignal): Promise<Examination[]> {
   const { rows } = await loadAllPages(
     (token) =>
       examinationService.getExaminations({
@@ -24,15 +27,16 @@ async function loadPending(signal?: AbortSignal): Promise<SignItem[]> {
       }),
     { cap: Number.MAX_SAFE_INTEGER, signal }
   );
-  return rows.map((e) => ({ examinationId: e.examinationId, mrn: e.mrn }));
+  return sortPapDrafts(rows);
 }
 
 export default function BulkSignControl() {
   const { user } = useAuth();
   const { state, runVersion, start } = useBulkSign();
-  const [pending, setPending] = useState<SignItem[] | null>(null);
+  const [pending, setPending] = useState<Examination[] | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
   const [isPreparing, setIsPreparing] = useState(false);
 
   const busy = state.phase === 'running' || state.phase === 'cancelling';
@@ -55,20 +59,41 @@ export default function BulkSignControl() {
     return () => ac.abort();
   }, [refresh, runVersion]);
 
-  const count = pending?.length ?? 0;
+  const exams = pending ?? [];
+  const count = exams.length;
   const signerName = user?.full_name || user?.username || 'the current user';
 
-  // Re-read the pending list right before starting so the run uses current data (resume = same click).
-  const handleConfirm = async () => {
+  const openReview = () => {
+    setExcluded(new Set()); // every test is included by default; the selection is never persisted
+    setReviewOpen(true);
+  };
+
+  const toggle = (examinationId: string) =>
+    setExcluded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(examinationId)) next.add(examinationId);
+      return next;
+    });
+
+  const toggleAll = (include: boolean) =>
+    setExcluded(include ? new Set() : new Set(exams.map((e) => e.examinationId)));
+
+  // Re-read the pending list right before starting so the run uses current data, but sign only tests
+  // that were shown in the dialog and are still ticked (a test that appeared meanwhile was not reviewed).
+  const handleSign = async () => {
+    const reviewedIds = new Set(exams.filter((e) => !excluded.has(e.examinationId)).map((e) => e.examinationId));
     setIsPreparing(true);
     try {
-      const items = await loadPending();
-      setPending(items);
-      setConfirmOpen(false);
-      start(items);
+      const fresh = await loadPending();
+      setPending(fresh);
+      setReviewOpen(false);
+      const items = fresh
+        .filter((e) => reviewedIds.has(e.examinationId))
+        .map((e) => ({ examinationId: e.examinationId, mrn: e.mrn }));
+      if (items.length > 0) start(items);
     } catch {
       setLoadError(true);
-      setConfirmOpen(false);
+      setReviewOpen(false);
     } finally {
       setIsPreparing(false);
     }
@@ -78,7 +103,7 @@ export default function BulkSignControl() {
     <>
       <Button
         kind="primary"
-        onClick={() => setConfirmOpen(true)}
+        onClick={openReview}
         disabled={busy || pending === null || count === 0}
         aria-label={`Sign completed (${count})`}
       >
@@ -90,22 +115,17 @@ export default function BulkSignControl() {
         </Button>
       )}
 
-      <Modal
-        open={confirmOpen}
-        modalHeading="Sign completed PAP tests"
-        primaryButtonText={isPreparing ? 'Preparing…' : 'Sign'}
-        secondaryButtonText="Cancel"
-        primaryButtonDisabled={isPreparing}
-        onRequestSubmit={handleConfirm}
-        onRequestClose={() => setConfirmOpen(false)}
-        onSecondarySubmit={() => setConfirmOpen(false)}
-      >
-        <p>
-          <strong>{count}</strong> completed PAP {count === 1 ? 'report' : 'reports'} will be signed in the name of{' '}
-          <strong>{signerName}</strong>. You can keep working while this runs.
-        </p>
-        {isPreparing && <InlineLoading description="Loading pending tests…" style={{ marginTop: '0.75rem' }} />}
-      </Modal>
+      <BulkSignReviewModal
+        open={reviewOpen}
+        exams={exams}
+        excluded={excluded}
+        signerName={signerName}
+        isPreparing={isPreparing}
+        onToggle={toggle}
+        onToggleAll={toggleAll}
+        onSign={handleSign}
+        onClose={() => setReviewOpen(false)}
+      />
     </>
   );
 }

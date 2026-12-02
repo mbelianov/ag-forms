@@ -52,6 +52,7 @@ jest.mock('../../shared/qes/qesProvider', () => {
 
 import { signExamination } from '../../functions/examinations/SignExamination';
 import { getPapPdf } from '../../functions/examinations/GetPapPdf';
+import { getPapPdfPreview } from '../../functions/examinations/GetPapPdfPreview';
 import { recreatePapPdf } from '../../functions/examinations/RecreatePapPdf';
 import { createTestUser, createTestPatient, cleanupTestData, seedCounter, mockHttpRequest, mockInvocationContext } from '../testUtils';
 import { createExamination } from '../../functions/examinations/CreateExamination';
@@ -425,6 +426,117 @@ describe('PAP Sign / GetPdf / RecreatePdf (T6)', () => {
             (pdfReq as any).params = { id: examinationId };
             const resp = await getPapPdf(pdfReq, mockInvocationContext());
             expect(resp.status).toBe(200);
+        });
+    });
+
+    // ── GetPapPdfPreview (CR-1) ────────────────────────────────────────────────
+
+    describe('GET /v1/examinations/{id}/pdf-preview', () => {
+        async function createUnsigned(doctor: any, patient: any, status: 'draft' | 'completed', type = 'pap_test') {
+            const createResp = await createExamination(mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status,
+                examinationType: type,
+                data: type === 'pap_test'
+                    ? {
+                        fetuses: [{ index: 0, pap: {
+                            specimenAdequacy: 'Satisfactory',
+                            generalCategorization: 'Negative for Intraepithelial Lesion or Malignancy',
+                            bethesdaInterpretation: 'NILM'
+                        } }]
+                    }
+                    : { fetuses: [{ index: 0 }] }
+            }, { cookie: `session_token=${doctor.token}` }), mockInvocationContext());
+            expect(createResp.status).toBe(201);
+            return parseBody(createResp).data.examination.examinationId as string;
+        }
+
+        const preview = (token: string | undefined, id: string) => {
+            const req = mockHttpRequest('GET', null, token ? { cookie: `session_token=${token}` } : {});
+            (req as any).params = { id };
+            return getPapPdfPreview(req, mockInvocationContext());
+        };
+
+        test.each(['draft', 'completed'] as const)('returns 200 binary _UNSIGNED PDF for a %s exam', async (status: 'draft' | 'completed') => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+            const id = await createUnsigned(doctor, patient, status);
+
+            const resp = await preview(doctor.token, id);
+
+            expect(resp.status).toBe(200);
+            expect(resp.headers!['Content-Type']).toBe('application/pdf');
+            expect(resp.headers!['Content-Disposition']).toMatch(/_UNSIGNED\.pdf"$/);
+            expect(resp.body).toEqual(FAKE_PDF);
+            const pdfMod = require('../../shared/pdf/papPdfRenderer');
+            expect(pdfMod.renderPapPdf).toHaveBeenCalledWith(expect.objectContaining({ unsigned: true }));
+        });
+
+        test('stores nothing: no blob upload, no sign fields, status unchanged', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+            const id = await createUnsigned(doctor, patient, 'completed');
+
+            await preview(doctor.token, id);
+
+            const blobMod = require('../../shared/storage/papBlobService');
+            expect(blobMod.uploadPapPdf).not.toHaveBeenCalled();
+            expect(blobMod.readPapPdf).not.toHaveBeenCalled();
+            const row = await getTableClient('Examinations').getEntity<any>('EXAM', id);
+            expect(row.isSigned).toBeFalsy();
+            expect(row.pdfBlobName).toBeUndefined();
+            expect(row.status).toBe('completed');
+        });
+
+        test('viewer role can preview', async () => {
+            const doctor = await createTestUser('doctor');
+            const viewer = await createTestUser('viewer');
+            const patient = await createTestPatient();
+            const id = await createUnsigned(doctor, patient, 'draft');
+
+            expect((await preview(viewer.token, id)).status).toBe(200);
+        });
+
+        test('returns 409 for a signed exam (the signed PDF is served by /pdf)', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+            const { examinationId } = await createSignedPapExam(doctor, patient);
+
+            expect((await preview(doctor.token, examinationId)).status).toBe(409);
+        });
+
+        test('returns 404 for a non-pap_test exam', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+            const id = await createUnsigned(doctor, patient, 'completed', 'prenatal');
+
+            expect((await preview(doctor.token, id)).status).toBe(404);
+        });
+
+        test('returns 404 for an unknown exam', async () => {
+            const doctor = await createTestUser('doctor');
+            expect((await preview(doctor.token, 'does-not-exist')).status).toBe(404);
+        });
+
+        test('returns 401 without a session', async () => {
+            expect((await preview(undefined, 'any-id')).status).toBe(401);
+        });
+
+        test('writes a PAP_PDF_DOWNLOADED audit entry flagged as unsigned', async () => {
+            const doctor = await createTestUser('doctor');
+            const patient = await createTestPatient();
+            const id = await createUnsigned(doctor, patient, 'draft');
+
+            await preview(doctor.token, id);
+            await new Promise(r => setTimeout(r, 50)); // fire-and-forget audit
+
+            const rows: any[] = [];
+            for await (const e of getTableClient('AuditLogs').listEntities({
+                queryOptions: { filter: `action eq 'PAP_PDF_DOWNLOADED'` }
+            })) rows.push(e);
+            expect(rows).toHaveLength(1);
+            expect(JSON.parse(rows[0].details).unsigned).toBe(true);
         });
     });
 

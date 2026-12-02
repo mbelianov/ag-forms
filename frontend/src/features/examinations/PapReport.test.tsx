@@ -9,6 +9,7 @@ const providerServiceMock = vi.hoisted(() => ({ getProvider: vi.fn() }));
 const examinationServiceMock = vi.hoisted(() => ({
   emailReportZip: vi.fn(),
   getPapPdf: vi.fn(),
+  getPapPdfPreview: vi.fn(),
   recreatePapPdf: vi.fn(),
   markPapReviewed: vi.fn(),
 }));
@@ -186,6 +187,23 @@ describe('PapEmailModal', () => {
     await waitFor(() => expect(onPdfGone).toHaveBeenCalledTimes(1));
   });
 
+  it('shows a preliminary-report note and no extra confirmation for an unsigned test (CR-1)', async () => {
+    renderModal({ examination: makeExam({ isSigned: false, pdfBlobName: undefined, status: 'completed' }) });
+    await ready();
+    expect(screen.getByText('Preliminary report')).toBeTruthy();
+    expect(screen.queryByLabelText(/unsigned|preliminary/i)).toBeNull();
+    expect(send().disabled).toBe(false);
+    fireEvent.click(send());
+    await waitFor(() => expect(examinationServiceMock.emailReportZip).toHaveBeenCalledTimes(1));
+    expect(examinationServiceMock.emailReportZip.mock.calls[0][0]).toBe('exam-1');
+  });
+
+  it('does not show the preliminary-report note for a signed test', async () => {
+    renderModal();
+    await ready();
+    expect(screen.queryByText('Preliminary report')).toBeNull();
+  });
+
   it('notifies the parent after the user closes a successful send', async () => {
     const { onSent, onClose } = renderModal();
     await ready();
@@ -203,7 +221,7 @@ function Harness({ exam, canEdit = true }: { exam: Examination; canEdit?: boolea
   const report = usePapReport(exam, canEdit, vi.fn());
   return (
     <>
-      <PapReportActions report={report} canEdit={canEdit} status={exam.status} />
+      <PapReportActions report={report} canEdit={canEdit} />
       {report.error && <div role="alert">{report.error}</div>}
       {report.info && <div data-testid="info">{report.info}</div>}
     </>
@@ -214,12 +232,54 @@ describe('PapReportActions', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => cleanup());
 
-  it('disables Print and Email with the awaiting-signature hint for an unsigned test', () => {
+  it.each(['draft', 'completed'] as const)(
+    'enables Print and Email for an unsigned %s test and hides signed-only actions (CR-1)',
+    (status) => {
+      render(<Harness exam={makeExam({ isSigned: false, pdfBlobName: undefined, status })} />);
+      const print = screen.getByRole('button', { name: 'Print preliminary unsigned report' }) as HTMLButtonElement;
+      const email = screen.getByRole('button', {
+        name: 'Email preliminary unsigned report as ZIP',
+      }) as HTMLButtonElement;
+      expect(print.disabled).toBe(false);
+      expect(email.disabled).toBe(false);
+      expect(screen.queryByText('Awaiting signature')).toBeNull();
+      expect(screen.queryByText('Mark as reviewed')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Recreate PDF' })).toBeNull();
+    }
+  );
+
+  it('lets viewers print (not email) an unsigned test', () => {
+    render(<Harness exam={makeExam({ isSigned: false, pdfBlobName: undefined })} canEdit={false} />);
+    expect(screen.getByRole('button', { name: 'Print preliminary unsigned report' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Email/ })).toBeNull();
+  });
+
+  it('prints an unsigned test through the preview endpoint, not the stored PDF', async () => {
+    examinationServiceMock.getPapPdfPreview.mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+    const fakeWin = { addEventListener: vi.fn(), print: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValue(fakeWin as unknown as Window);
+    URL.createObjectURL = vi.fn(() => 'blob:preview');
+    URL.revokeObjectURL = vi.fn();
     render(<Harness exam={makeExam({ isSigned: false, pdfBlobName: undefined })} />);
-    expect((screen.getByRole('button', { name: /Print report/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: /Email report/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('Awaiting signature')).toBeTruthy();
-    expect(screen.queryByText('Mark as reviewed')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Print preliminary unsigned report' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('blob:preview', '_blank'));
+    expect(examinationServiceMock.getPapPdfPreview).toHaveBeenCalledWith('exam-1');
+    expect(examinationServiceMock.getPapPdf).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it('prints a signed test through the stored PDF, not the preview', async () => {
+    examinationServiceMock.getPapPdf.mockResolvedValue(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+    const fakeWin = { addEventListener: vi.fn(), print: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValue(fakeWin as unknown as Window);
+    URL.createObjectURL = vi.fn(() => 'blob:signed');
+    URL.revokeObjectURL = vi.fn();
+    render(<Harness exam={makeExam()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Print signed report' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('blob:signed', '_blank'));
+    expect(examinationServiceMock.getPapPdf).toHaveBeenCalledWith('exam-1');
+    expect(examinationServiceMock.getPapPdfPreview).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   it('offers Print, Email and Mark as reviewed for a signed test with a stored PDF', () => {

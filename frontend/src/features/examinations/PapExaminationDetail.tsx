@@ -43,10 +43,12 @@ function textBlock(label: string, value?: string) {
 
 export default function PapExaminationDetail({ examination }: { examination: Examination }) {
   const pap = examination.data?.fetuses?.[0]?.pap ?? {};
+  // `#root` centres text and the tiles inherit it: keep labels and values left-aligned.
+  const tileStyle: React.CSSProperties = { textAlign: 'left' };
 
   return (
     <>
-      <Tile>
+      <Tile style={tileStyle}>
         <div style={tileTitleStyle}>Collection</div>
         <div style={gridStyle}>
           {field('Patient Name', examination.patientName)}
@@ -60,7 +62,7 @@ export default function PapExaminationDetail({ examination }: { examination: Exa
         </div>
       </Tile>
 
-      <Tile>
+      <Tile style={tileStyle}>
         <div style={tileTitleStyle}>Cytology</div>
         <div style={gridStyle}>
           {field('Specimen Adequacy', pap.specimenAdequacy || '—')}
@@ -74,10 +76,10 @@ export default function PapExaminationDetail({ examination }: { examination: Exa
         </div>
       </Tile>
 
-      <Tile>
+      <Tile style={tileStyle}>
         <div style={tileTitleStyle}>Signature</div>
         <div style={gridStyle}>
-          {field('Signature', getSignedTag(examination.isSigned))}
+          {field('Signature', getSignedTag(examination.isSigned, examination.status) ?? '—')}
           {examination.isSigned && field('Signed By', examination.signedByName || examination.signedBy || '—')}
           {examination.isSigned && field('Signed At', examination.signedAt ? formatDateTime(examination.signedAt) : '—')}
         </div>

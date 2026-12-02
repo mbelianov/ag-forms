@@ -252,6 +252,21 @@ class ExaminationService {
     }
   }
 
+  /**
+   * Render a preliminary, watermarked PDF of an unsigned PAP test (draft / completed). The server
+   * stores nothing; a signed test answers 409 — use `getPapPdf` for those.
+   */
+  async getPapPdfPreview(id: string): Promise<Blob> {
+    try {
+      const response = await api.get<Blob>(`${this.EXAMINATIONS_BASE_URL}/${id}/pdf-preview`, {
+        responseType: 'blob',
+      });
+      return response.data;
+    } catch (err) {
+      throw new Error(await extractBlobMessage(err, 'Failed to load the PDF preview'), { cause: err });
+    }
+  }
+
   /** Recreate the signed PDF of a PAP test whose blob is gone (re-signs as the caller if needed). */
   async recreatePapPdf(id: string): Promise<void> {
     try {

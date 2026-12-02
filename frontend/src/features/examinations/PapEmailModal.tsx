@@ -38,8 +38,10 @@ interface PapEmailModalProps {
 }
 
 /**
- * Email modal of a signed PAP test (Story 6, criterion 4). Sends the stored PDF as a ZIP through
- * POST /v1/examinations/{id}/email-report-zip; the client never uploads a PDF.
+ * Email modal of a PAP test (Story 6, criterion 4). Sends the report as a ZIP through
+ * POST /v1/examinations/{id}/email-report-zip; the client never uploads a PDF. A signed test
+ * sends the stored signed PDF; an unsigned one (CR-1) sends a preliminary, watermarked PDF that
+ * the server renders on demand — the modal only shows an info note, there is no confirmation.
  */
 export default function PapEmailModal({
   examination,
@@ -125,6 +127,7 @@ export default function PapEmailModal({
         ? 'Please enter a single, valid email address'
         : 'Recipient email is required'
       : '';
+  const isUnsigned = examination.isSigned !== true;
   const isNotConfigured = provider !== null && !provider.configured;
   const isDifferentFromProfile =
     !!profileEmail && recipientValid && trimmedRecipient.toLowerCase() !== profileEmail.toLowerCase();
@@ -192,6 +195,16 @@ export default function PapEmailModal({
       onSecondarySubmit={handleClose}
       preventCloseOnClickOutside
     >
+      {isUnsigned && (
+        <InlineNotification
+          kind="info"
+          title="Preliminary report"
+          subtitle="This test is not signed yet. The patient will receive a preliminary, unsigned report, and the test status will not change."
+          hideCloseButton
+          lowContrast
+          style={{ marginBottom: '1rem' }}
+        />
+      )}
       {successMessage && (
         <InlineNotification
           kind="success"

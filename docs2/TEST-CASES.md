@@ -4,7 +4,7 @@
 **Version:** 1.0  
 **Date:** June 15, 2026  
 **Based on:** Documentation v2.0  
-**Total Test Cases:** 210
+**Total Test Cases:** 213
 
 ---
 
@@ -19,7 +19,7 @@
 7. [Email Report Delivery (25 Cases)](#6-email-report-delivery-25-cases)
 8. [Security & Authorization (20 Cases)](#7-security--authorization-20-cases)
 9. [Edge Cases & Error Scenarios (20 Cases)](#8-edge-cases--error-scenarios-20-cases)
-10. [PAP Test (Cytology) (16 Cases)](#9-pap-test-cytology-16-cases)
+10. [PAP Test (Cytology) (19 Cases)](#9-pap-test-cytology-19-cases)
 11. [Test Execution Guidelines](#test-execution-guidelines)
 
 ---
@@ -36,7 +36,7 @@
 | Email Report Delivery | 25 | P1 |
 | Security & Authorization | 20 | P0 |
 | Edge Cases & Error Scenarios | 20 | P2 |
-| PAP Test (Cytology) | 16 | P0 |
+| PAP Test (Cytology) | 19 | P0 |
 | **TOTAL** | **210** | - |
 
 ### Test Coverage by Role
@@ -2155,7 +2155,7 @@ Doctors send the PDF report from their **own** mailbox (Gmail, Yahoo or a Generi
 
 ---
 
-## 9. PAP TEST (CYTOLOGY) (16 Cases)
+## 9. PAP TEST (CYTOLOGY) (19 Cases)
 
 **TC-PAP-001: Create Draft With Minimal Data**
 - **Steps:**
@@ -2180,7 +2180,7 @@ Doctors send the PDF report from their **own** mailbox (Gmail, Yahoo or a Generi
 **TC-PAP-003: Sign Completed Tests (Bulk)**
 - **Steps:**
   1. Have two completed, unsigned PAP tests
-  2. In the PAP drafts list press "Sign completed (2)" and confirm
+  2. In the PAP drafts list press "Sign completed (2)", keep both ticked in the review dialog and press "Sign (2)"
 - **Expected Result:**
   - Progress is shown per test; both end as signed (signer = the current user)
   - Navigating to another page does not stop or lose the progress
@@ -2218,12 +2218,13 @@ Doctors send the PDF report from their **own** mailbox (Gmail, Yahoo or a Generi
 - **Priority:** P0
 - **Role:** Doctor, Viewer
 
-**TC-PAP-007: Unsigned Test Has No PDF**
+**TC-PAP-007: Unsigned Test Prints and Emails a Preliminary PDF**
 - **Steps:**
-  1. Open a completed, unsigned test
+  1. Open a draft or completed, unsigned test; press Print, then Email (ZIP)
 - **Expected Result:**
-  - Print and Email are disabled with the hint "Awaiting signature"
-  - `GET /examinations/{id}/pdf` returns 404
+  - Print and Email are enabled; the PDF is watermarked "UNSIGNED" and named `{MRN}_{date}_UNSIGNED.pdf`
+  - The email attachment is `*_UNSIGNED.zip`, the body says the report is preliminary and unsigned, and the status of the test does not change
+  - `GET /examinations/{id}/pdf` returns 404; `GET /examinations/{id}/pdf-preview` returns the PDF (also for a viewer) and 409 once the test is signed
 - **Priority:** P1
 - **Role:** Doctor
 
@@ -2260,7 +2261,7 @@ Doctors send the PDF report from their **own** mailbox (Gmail, Yahoo or a Generi
 
 **TC-PAP-011: ZIP Email Validation and Preconditions**
 - **Steps:**
-  1. Call `email-report-zip` with `encrypt_zip` as the string `"true"`, then with a 7-character password, then for an unsigned test, then without a configured provider
+  1. Call `email-report-zip` with `encrypt_zip` as the string `"true"`, then with a 7-character password, then for a non-PAP examination, then without a configured provider
 - **Expected Result:**
   - 400, 400, 422 and 409 `EMAIL_PROVIDER_NOT_CONFIGURED` respectively; nothing is sent; the status does not change
 - **Priority:** P1
@@ -2312,6 +2313,38 @@ Doctors send the PDF report from their **own** mailbox (Gmail, Yahoo or a Generi
 - **Expected Result:**
   - The previous mode and any bulk-sign progress are not present for the new user
 - **Priority:** P2
+- **Role:** Doctor
+
+**TC-PAP-017: Draft Opens in Edit Mode From the Drafts List Only**
+- **Steps:**
+  1. In the PAP drafts list click a draft row; press Cancel on the edit page
+  2. Open the same test from the patient details list and from the all-examinations list
+- **Expected Result:**
+  - From the drafts list the edit form opens and Cancel (or a successful save) returns to the drafts list
+  - From the patient details and all-examinations lists the details view opens
+- **Priority:** P1
+- **Role:** Doctor
+
+**TC-PAP-018: Draft Shows Only "Draft" and Left-Aligned Labels**
+- **Steps:**
+  1. Open a draft test in the details view
+- **Expected Result:**
+  - The status shows only "Draft"; "Awaiting signature" is not shown and the Signature tile shows "—"
+  - Field labels in the header, Collection and Cytology sections are left-aligned
+- **Priority:** P2
+- **Role:** Doctor
+
+**TC-PAP-019: Sign-Review Dialog With Include/Exclude and PDF View**
+- **Steps:**
+  1. Have three completed, unsigned tests and press "Sign completed (3)"
+  2. Click "View PDF" on one test, then "Back to list"
+  3. Untick one test and press "Sign (2)"
+- **Expected Result:**
+  - The dialog lists the tests that would be signed, each ticked by default; nothing is signed yet
+  - The PDF (unsigned, watermarked, with the cytology data) is shown inside the same dialog; "Back to list" keeps the selection
+  - Only the two ticked tests are signed; the excluded one stays `completed` and unsigned
+  - Closing or cancelling the dialog signs nothing
+- **Priority:** P0
 - **Role:** Doctor
 
 ---

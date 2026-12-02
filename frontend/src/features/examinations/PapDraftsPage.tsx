@@ -31,7 +31,7 @@ import {
   TextInput,
   Tile,
 } from '@carbon/react';
-import { Renew, Search, View } from '@carbon/icons-react';
+import { Edit, Renew, Search } from '@carbon/icons-react';
 import BulkSignControl from './BulkSignControl';
 import { examinationService } from '../../services/examinationService';
 import { patientService } from '../../services/patientService';
@@ -75,6 +75,9 @@ function isAbort(err: unknown): boolean {
 
 export default function PapDraftsPage() {
   const navigate = useNavigate();
+  // A draft opens straight in edit mode; Cancel / save on the edit page returns to this list.
+  const openForEdit = (examinationId: string) =>
+    navigate(`/examinations/${examinationId}/edit`, { state: { returnTo: '/examinations/pap-drafts' } });
   const initial = defaultRange(toISODate(new Date()));
 
   const [fromDate, setFromDate] = useState(initial.from);
@@ -462,7 +465,7 @@ export default function PapDraftsPage() {
               {rows.map((exam) => (
                 <TableRow
                   key={exam.examinationId}
-                  onClick={() => navigate(`/examinations/${exam.examinationId}`)}
+                  onClick={() => openForEdit(exam.examinationId)}
                   style={{ cursor: 'pointer' }}
                 >
                   <TableCell>{exam.mrn}</TableCell>
@@ -475,14 +478,14 @@ export default function PapDraftsPage() {
                     <Button
                       kind="ghost"
                       size="sm"
-                      renderIcon={View}
+                      renderIcon={Edit}
                       onClick={(e: React.MouseEvent) => {
                         e.stopPropagation();
-                        navigate(`/examinations/${exam.examinationId}`);
+                        openForEdit(exam.examinationId);
                       }}
-                      aria-label={`Open PAP test ${exam.mrn}`}
+                      aria-label={`Edit PAP test ${exam.mrn}`}
                     >
-                      Open
+                      Edit
                     </Button>
                   </TableCell>
                 </TableRow>

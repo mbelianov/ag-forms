@@ -6,31 +6,16 @@ interface PapReportActionsProps {
   report: PapReportController;
   /** Admin or doctor: may email, recreate and mark as reviewed. Viewers may only print. */
   canEdit: boolean;
-  status: 'draft' | 'completed' | 'reviewed';
 }
 
 /**
  * Report buttons of a PAP test (Story 6). Rendered in both action bars of the detail page;
  * the shared state lives in `usePapReport`.
+ *
+ * Print and Email are available in every state: an unsigned test (draft / completed) prints and
+ * emails a preliminary, watermarked report; a signed test uses the stored signed PDF.
  */
-export default function PapReportActions({ report, canEdit, status }: PapReportActionsProps) {
-  if (!report.isSigned) {
-    const hint = status === 'draft' ? 'Complete and sign the test first' : 'Awaiting signature';
-    return (
-      <>
-        <Button kind="ghost" renderIcon={Printer} disabled aria-label={`Print report — ${hint}`}>
-          Print
-        </Button>
-        {canEdit && (
-          <Button kind="ghost" renderIcon={Email} disabled aria-label={`Email report — ${hint}`}>
-            Email Report
-          </Button>
-        )}
-        <span style={{ alignSelf: 'center', color: '#525252', fontSize: '0.875rem' }}>{hint}</span>
-      </>
-    );
-  }
-
+export default function PapReportActions({ report, canEdit }: PapReportActionsProps) {
   if (report.pdfMissing) {
     return canEdit ? (
       report.busy === 'recreate' ? (
@@ -43,6 +28,8 @@ export default function PapReportActions({ report, canEdit, status }: PapReportA
     ) : null;
   }
 
+  const kindLabel = report.isSigned ? 'signed report' : 'preliminary unsigned report';
+
   return (
     <>
       {report.busy === 'print' ? (
@@ -53,7 +40,7 @@ export default function PapReportActions({ report, canEdit, status }: PapReportA
           renderIcon={Printer}
           onClick={report.print}
           disabled={report.busy !== null}
-          aria-label="Print signed report"
+          aria-label={`Print ${kindLabel}`}
         >
           Print
         </Button>
@@ -64,7 +51,7 @@ export default function PapReportActions({ report, canEdit, status }: PapReportA
           renderIcon={Email}
           onClick={report.openEmail}
           disabled={report.busy !== null}
-          aria-label="Email signed report as ZIP"
+          aria-label={`Email ${kindLabel} as ZIP`}
         >
           Email Report
         </Button>
