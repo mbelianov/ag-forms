@@ -25,7 +25,7 @@ export async function updateUser(request: HttpRequest, context: InvocationContex
         const body = await request.json() as UpdateUserBody;
         const { fullName, role, isActive } = body;
 
-        if (role !== undefined && !['admin', 'doctor', 'viewer'].includes(role)) {
+        if (role !== undefined && !['admin', 'doctor', 'viewer', 'pap_expert'].includes(role)) {
             return errorResponse('Invalid role', 400);
         }
 

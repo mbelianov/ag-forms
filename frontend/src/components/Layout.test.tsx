@@ -20,7 +20,7 @@ vi.stubGlobal('matchMedia', (query: string) => ({
   onchange: null,
 }));
 
-function renderLayout(role: 'admin' | 'doctor' | 'viewer') {
+function renderLayout(role: 'admin' | 'doctor' | 'viewer' | 'pap_expert') {
   authMock.useAuth.mockReturnValue({
     isAuthenticated: true,
     logout: vi.fn(),
@@ -50,8 +50,17 @@ describe('Layout user menu', () => {
     renderLayout('doctor');
     const side = screen.getByRole('navigation', { name: 'Side navigation' });
     const labels = Array.from(side.querySelectorAll('a')).map((a) => a.textContent);
-    expect(labels).toEqual(['Dashboard', 'Patients', 'Exams', 'PAP Drafts']);
+    expect(labels).toEqual(['Dashboard', 'Patients', 'Exams', 'PAP Tests']);
     expect(screen.getByRole('button', { name: 'Open navigation menu' })).toBeTruthy();
+  });
+
+  it('shows the PAP expert only PAP Tests and Patients, without Email Settings', () => {
+    renderLayout('pap_expert');
+    const side = screen.getByRole('navigation', { name: 'Side navigation' });
+    const labels = Array.from(side.querySelectorAll('a')).map((a) => a.textContent);
+    expect(labels).toEqual(['PAP Tests', 'Patients']);
+    expect(screen.queryByRole('button', { name: 'Email Settings' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Change Password' })).toBeTruthy();
   });
 
   it('adds Users and Audit Logs to the side navigation for admins only', () => {

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { authService } from '../services/authService';
 import type { User } from '../types';
+import { homeRouteFor } from '../utils/papPermissions';
 
 interface AuthContextType {
   user: User | null;
@@ -40,7 +41,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const login = async (username: string, password: string) => {
     const loggedInUser = await authService.login(username, password);
     setUser(loggedInUser);
-    navigate('/dashboard');
+    navigate(homeRouteFor(loggedInUser.role));
   };
 
   /**

@@ -33,6 +33,19 @@ describe('Validation Utilities', () => {
             expect(result.errors).toContain('Username can only contain letters, numbers, underscores, and hyphens');
         });
 
+        test('should accept pap_expert role (CR-2)', () => {
+            const result = validateUser({
+                username: 'pap_expert_user',
+                password: 'StrongPassword123!',
+                fullName: 'Pap Expert',
+                email: 'expert@example.com',
+                role: 'pap_expert'
+            });
+
+            expect(result.valid).toBe(true);
+        });
+
+
         test('should reject invalid role', () => {
             const result = validateUser({
                 username: 'doctor_user',
@@ -43,7 +56,7 @@ describe('Validation Utilities', () => {
             });
 
             expect(result.valid).toBe(false);
-            expect(result.errors).toContain('Role must be one of: admin, doctor, viewer');
+            expect(result.errors).toContain('Role must be one of: admin, doctor, viewer, pap_expert');
         });
 
         test('should reject invalid email', () => {
@@ -178,7 +191,7 @@ describe('Validation Utilities', () => {
             });
 
             expect(result.valid).toBe(false);
-            expect(result.errors).toContain('Role must be one of: admin, doctor, viewer');
+            expect(result.errors).toContain('Role must be one of: admin, doctor, viewer, pap_expert');
         });
     });
 

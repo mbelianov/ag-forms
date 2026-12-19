@@ -227,7 +227,7 @@ This supports:
 #### Blob container `pap-pdfs` (signed PAP PDFs)
 - **Container:** `pap-pdfs` in the storage account that also holds the tables (same `AZURE_STORAGE_CONNECTION_STRING`)
 - **Blob name:** `pap/{examinationId}/{uuid}.pdf` (a new `uuid` for every upload; the name is stored on the examination as `pdfBlobName` and never exposed to clients)
-- **Blob index tag:** `state=pending` while a signing/recreate operation is in progress and `state=committed` once the examination row references the blob. Blobs left `pending` are orphans.
+- **Blob index tag:** `state=pending` while a signing/recreate operation is in progress and `state=committed` once the examination row references the blob. Setting `committed` is retried (3 attempts in total); if it still fails, the next read of the referenced blob (download, recreate, email) re-tags it `committed`. Blobs left `pending` are orphans; the lifecycle rule deletes them 14 days after creation.
 - **Retention:** only by storage lifecycle policy (see `05-deployment-guide.md` and `infra/pap-pdf-storage/`); the application does not expire blobs. When a blob is gone, the examination keeps `isSigned` and the signer fields and the PDF can be recreated.
 
 #### AuditLogs Table

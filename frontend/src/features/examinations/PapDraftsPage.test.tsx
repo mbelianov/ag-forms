@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { Examination, Patient } from '../../types';
 
 const examServiceMock = vi.hoisted(() => ({ getExaminations: vi.fn() }));
+const authMock = vi.hoisted(() => ({ useAuth: vi.fn() }));
+vi.mock('../../contexts/AuthContext', () => authMock);
 // The bulk sign control is covered in BulkSign.test.tsx; stub it here.
 vi.mock('./BulkSignControl', () => ({ default: () => null }));
 const patientServiceMock = vi.hoisted(() => ({ searchPatients: vi.fn() }));
@@ -69,6 +71,8 @@ function renderPageWithRoutes() {
 }
 
 beforeEach(() => {
+  // The expert's default status is Draft, which the pre-existing draft-list tests rely on.
+  authMock.useAuth.mockReturnValue({ user: { id: 'u', username: 'u', full_name: 'U', email: '', role: 'pap_expert' } });
   examServiceMock.getExaminations.mockReset();
   patientServiceMock.searchPatients.mockReset();
   sessionStorage.clear();
@@ -166,6 +170,80 @@ describe('PapDraftsPage', () => {
     renderPage();
     await screen.findByText('Too many results');
     expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  describe('status dropdown (CR-2)', () => {
+    it('defaults to Draft for the expert and to Completed for doctor and admin', async () => {
+      route({ main: [exam('1', 'A')] });
+      renderPage();
+      await screen.findByText('A');
+      expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('draft');
+      cleanup();
+
+      for (const role of ['doctor', 'admin']) {
+        authMock.useAuth.mockReturnValue({ user: { id: 'u', username: 'u', full_name: 'U', email: '', role } });
+        examServiceMock.getExaminations.mockClear();
+        route({ main: [exam('1', 'A', { status: 'completed' })] });
+        renderPage();
+        await screen.findByText('A');
+        expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('completed');
+        const call = examServiceMock.getExaminations.mock.calls.find((c) => c[0].pageSize === 100)![0];
+        expect(call).toMatchObject({ examinationType: 'pap_test', status: 'completed' });
+        cleanup();
+      }
+    });
+
+    it('offers Reviewed to doctor and admin but not to the expert', async () => {
+      const optionValues = () =>
+        Array.from((screen.getByLabelText('Status') as HTMLSelectElement).options).map((o) => o.value);
+
+      route({ main: [exam('1', 'A')] });
+      renderPage();
+      await screen.findByText('A');
+      expect(optionValues()).toEqual(['draft', 'completed']);
+      cleanup();
+
+      for (const role of ['doctor', 'admin']) {
+        authMock.useAuth.mockReturnValue({ user: { id: 'u', username: 'u', full_name: 'U', email: '', role } });
+        route({ main: [exam('1', 'A', { status: 'completed' })] });
+        renderPage();
+        await screen.findByText('A');
+        expect(optionValues()).toEqual(['draft', 'completed', 'reviewed']);
+        cleanup();
+      }
+    });
+
+    it('loads the last 30 days by default', async () => {
+      route({ main: [exam('1', 'A')] });
+      renderPage();
+      await screen.findByText('A');
+      const call = examServiceMock.getExaminations.mock.calls.find((c) => c[0].pageSize === 100)![0];
+      const days = (new Date(`${call.to_date}T00:00:00Z`).getTime() - new Date(`${call.from_date}T00:00:00Z`).getTime()) / 86_400_000;
+      expect(days).toBe(29);
+    });
+
+    it('switching the status reloads with the new status and shows the signature tag', async () => {
+      route({ main: [exam('1', 'A')] });
+      renderPage();
+      await screen.findByText('A');
+      examServiceMock.getExaminations.mockClear();
+      route({ main: [exam('2', 'Signed One', { status: 'completed', isSigned: true })] });
+      fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'completed' } });
+      await screen.findByText('Signed One');
+      expect(screen.getByText('Signed')).toBeTruthy();
+      const call = examServiceMock.getExaminations.mock.calls.find((c) => c[0].pageSize === 100)![0];
+      expect(call).toMatchObject({ examinationType: 'pap_test', status: 'completed' });
+      // The older-drafts hint is for Draft only.
+      expect(examServiceMock.getExaminations.mock.calls.some((c) => c[0].pageSize === 1)).toBe(false);
+    });
+
+    it('opens a Completed row in the read-only details view without returnTo', async () => {
+      authMock.useAuth.mockReturnValue({ user: { id: 'u', username: 'u', full_name: 'U', email: '', role: 'doctor' } });
+      route({ main: [exam('5', 'Done', { status: 'completed', isSigned: false })] });
+      renderPageWithRoutes();
+      fireEvent.click(await screen.findByText('Done'));
+      expect((await screen.findByTestId('location')).textContent).toBe('/examinations/5|');
+    });
   });
 
   describe('name search', () => {

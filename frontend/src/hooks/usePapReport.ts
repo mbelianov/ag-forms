@@ -3,7 +3,7 @@ import type { Examination } from '../types';
 import { examinationService } from '../services/examinationService';
 import { isPdfGoneError } from '../utils/papReport';
 
-type PapBusy = 'print' | 'recreate' | 'review' | null;
+type PapBusy = 'print' | 'recreate' | 'review' | 'revert' | 'sign' | null;
 
 const PDF_GONE_INFO =
   'The stored PDF is no longer available. Use "Recreate PDF" to generate a new signed copy.';
@@ -18,6 +18,14 @@ export interface PapReportController {
   /** Signed with a stored PDF: print / email are possible. */
   pdfReady: boolean;
   canReview: boolean;
+  /** Sign is offered: role allows it and the test is completed and not yet signed. */
+  canSign: boolean;
+  /** Revert to Draft is offered (role and status allow it, CR-2 D7). */
+  canRevert: boolean;
+  revertOpen: boolean;
+  openRevert: () => void;
+  closeRevert: () => void;
+  revert: () => Promise<void>;
   busy: PapBusy;
   error: string | null;
   info: string | null;
@@ -25,6 +33,7 @@ export interface PapReportController {
   print: () => Promise<void>;
   recreate: () => Promise<void>;
   markReviewed: () => Promise<void>;
+  sign: () => Promise<void>;
   openEmail: () => void;
   closeEmail: () => void;
   /** The email modal saw a 410 from the server. */
@@ -42,19 +51,23 @@ export interface PapReportController {
 export function usePapReport(
   examination: Examination | null,
   canEdit: boolean,
-  onChanged: () => void
+  onChanged: () => void,
+  canRevert = false,
+  canSignRole = false
 ): PapReportController {
   const [busy, setBusy] = useState<PapBusy>(null);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [pdfGone, setPdfGone] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
+  const [revertOpen, setRevertOpen] = useState(false);
 
   const examinationId = examination?.examinationId;
   const isSigned = examination?.isSigned === true;
   const pdfMissing = isSigned && (pdfGone || !examination?.pdfBlobName);
   const pdfReady = isSigned && !pdfMissing;
   const canReview = canEdit && pdfReady && examination?.status !== 'reviewed';
+  const canSign = canSignRole && !isSigned && examination?.status === 'completed';
 
   const markGone = useCallback(() => {
     setPdfGone(true);
@@ -130,6 +143,52 @@ export function usePapReport(
     }
   }, [examination, onChanged]);
 
+  const sign = useCallback(async () => {
+    if (!examinationId) return;
+    setBusy('sign');
+    setError(null);
+    setInfo(null);
+    try {
+      await examinationService.signExamination(examinationId);
+      onChanged();
+    } catch (err) {
+      const status = (err as { cause?: { response?: { status?: number } } }).cause?.response?.status;
+      setError(err instanceof Error ? err.message : 'Failed to sign the test');
+      // 409: someone else signed or changed it meanwhile — show the latest version.
+      if (status === 409) onChanged();
+    } finally {
+      setBusy(null);
+    }
+  }, [examinationId, onChanged]);
+
+  const openRevert = useCallback(() => {
+    setError(null);
+    setInfo(null);
+    setRevertOpen(true);
+  }, []);
+  const closeRevert = useCallback(() => setRevertOpen(false), []);
+
+  const revert = useCallback(async () => {
+    if (!examination) return;
+    setBusy('revert');
+    setError(null);
+    setInfo(null);
+    try {
+      await examinationService.revertPapToDraft(examination);
+      setPdfGone(false);
+      setRevertOpen(false);
+      onChanged();
+    } catch (err) {
+      const conflict = (err as { isConcurrencyConflict?: boolean }).isConcurrencyConflict === true;
+      setRevertOpen(false);
+      setError(err instanceof Error ? err.message : 'Failed to revert the test to draft');
+      // A conflict means the test changed meanwhile: show the latest version.
+      if (conflict) onChanged();
+    } finally {
+      setBusy(null);
+    }
+  }, [examination, onChanged]);
+
   const openEmail = useCallback(() => {
     setError(null);
     setInfo(null);
@@ -148,6 +207,12 @@ export function usePapReport(
     pdfMissing,
     pdfReady,
     canReview,
+    canSign,
+    canRevert: canRevert && (examination?.status === 'completed' || examination?.status === 'reviewed'),
+    revertOpen,
+    openRevert,
+    closeRevert,
+    revert,
     busy,
     error,
     info,
@@ -155,6 +220,7 @@ export function usePapReport(
     print,
     recreate,
     markReviewed,
+    sign,
     openEmail,
     closeEmail,
     reportPdfGone,

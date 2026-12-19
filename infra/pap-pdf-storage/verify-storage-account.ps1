@@ -9,29 +9,39 @@
     - blob soft delete and container soft delete DISABLED
     - blob versioning DISABLED
     - public blob access disabled, minimum TLS 1.2
-    - the lifecycle policy (retention rule + orphan "pending" rule) is accepted by the service
+    - the lifecycle policy (tiered retention rule + orphan "pending" rule) is accepted by the service
+    - the account default access tier is Hot (informational: a warning, not a failed check). The cost reasoning
+      for the Cold tier assumes new PDFs land on Hot.
 
   -Apply REPLACES the account's whole lifecycle management policy (Azure has one policy per account).
   If the account already has rules other than the two PAP rules, -Apply refuses unless -Force is given.
   Container name and blob prefix in the template (pap-pdfs / pap/) must match the application.
 
-  -RetentionDays is the only place the retention period is set; the application has no retention setting.
+  -ColdDays and -DeleteDays are the only place the retention periods are set; the application has no
+  retention setting. -ColdDays is the number of days after creation when a PDF moves to the Cold tier;
+  -DeleteDays is the number of days after creation when it is deleted. ColdDays must be less than DeleteDays.
   A policy change can take up to 24 h to take effect.
 
 .EXAMPLE
-  ./verify-storage-account.ps1 -ResourceGroup rg-agforms -AccountName stagforms -RetentionDays 90
-  ./verify-storage-account.ps1 -ResourceGroup rg-agforms -AccountName stagforms -RetentionDays 90 -Apply
+  ./verify-storage-account.ps1 -ResourceGroup rg-agforms -AccountName stagforms
+  ./verify-storage-account.ps1 -ResourceGroup rg-agforms -AccountName stagforms -ColdDays 90 -DeleteDays 730 -Apply
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)] [string] $ResourceGroup,
   [Parameter(Mandatory)] [string] $AccountName,
-  [ValidateRange(1, 3650)] [int] $RetentionDays = 90,
+  [ValidateRange(1, 3650)] [int] $ColdDays = 90,
+  [ValidateRange(2, 3650)] [int] $DeleteDays = 730,
   [switch] $Apply,
   [switch] $Force
 )
 $ErrorActionPreference = 'Stop'
 $PapRuleNames = @('pap-pdf-retention', 'pap-pdf-orphan-pending')
+
+if ($ColdDays -ge $DeleteDays) {
+  Write-Host "ColdDays ($ColdDays) must be less than DeleteDays ($DeleteDays)." -ForegroundColor Red
+  exit 1
+}
 
 $acct = az storage account show -g $ResourceGroup -n $AccountName -o json | ConvertFrom-Json
 $blob = az storage account blob-service-properties show -g $ResourceGroup --account-name $AccountName -o json | ConvertFrom-Json
@@ -48,9 +58,16 @@ $checks = @(
 $checks | Format-Table -AutoSize
 $failed = @($checks | Where-Object { -not $_.Pass }).Count
 
-# Policy: substitute the single retention parameter, then validate it is well-formed JSON.
+# The Cold-tier cost reasoning assumes the account default access tier is Hot.
+if ($acct.accessTier -ne 'Hot') {
+  Write-Host "WARNING: account default access tier is '$($acct.accessTier)', expected 'Hot'. New PDFs would not start on the Hot tier." -ForegroundColor Yellow
+} else {
+  Write-Host "Account default access tier: $($acct.accessTier)" -ForegroundColor Green
+}
+
+# Policy: substitute the two day parameters, then validate it is well-formed JSON.
 $tpl = Get-Content (Join-Path $PSScriptRoot 'lifecycle-policy.template.json') -Raw
-$json = $tpl.Replace('__RETENTION_DAYS__', "$RetentionDays")
+$json = $tpl.Replace('__COLD_DAYS__', "$ColdDays").Replace('__DELETE_DAYS__', "$DeleteDays")
 $null = $json | ConvertFrom-Json
 
 if ($Apply) {
@@ -77,7 +94,7 @@ if ($Apply) {
   try {
     az storage account management-policy create -g $ResourceGroup --account-name $AccountName --policy "@$tmp" -o none
     if ($LASTEXITCODE -ne 0) { throw 'az management-policy create failed' }
-    Write-Host "Lifecycle policy applied (retention = $RetentionDays days). It can take up to 24 h to take effect." -ForegroundColor Green
+    Write-Host "Lifecycle policy applied (Cold after $ColdDays days, delete after $DeleteDays days). It can take up to 24 h to take effect." -ForegroundColor Green
   } finally { Remove-Item $tmp -ErrorAction SilentlyContinue }
 } else {
   Write-Host 'Policy JSON is well-formed (not applied; re-run with -Apply).' -ForegroundColor Yellow

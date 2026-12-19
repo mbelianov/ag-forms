@@ -86,6 +86,40 @@ describe('Users Integration', () => {
         expect(body.error.message).toContain('Admin role required');
     });
 
+    test('admin creates a pap_expert user — 201 (CR-2)', async () => {
+        const admin = await createTestUser('admin');
+        const request = mockHttpRequest('POST', {
+            username: 'new_pap_expert',
+            password: 'StrongPassword123!',
+            fullName: 'New Expert',
+            email: 'new.expert@example.com',
+            role: 'pap_expert'
+        }, {
+            cookie: `session_token=${admin.token}`
+        });
+
+        const response = await createUser(request, mockInvocationContext());
+        const body = parseBody(response);
+
+        expect(response.status).toBe(201);
+        expect(body.data.user.role).toBe('pap_expert');
+    });
+
+    test('admin updates user role to pap_expert — 200 (CR-2)', async () => {
+        const admin = await createTestUser('admin');
+        const target = await createTestUser('doctor');
+        const request = mockHttpRequest('PUT', { role: 'pap_expert' }, {
+            cookie: `session_token=${admin.token}`
+        });
+        (request as any).params = { id: target.user.userId };
+
+        const response = await updateUser(request, mockInvocationContext());
+
+        expect(response.status).toBe(200);
+        expect(parseBody(response).data.user.role).toBe('pap_expert');
+    });
+
+
     test('admin lists users — 200, sensitive fields absent', async () => {
         const admin = await createTestUser('admin');
         await createTestUser('doctor');

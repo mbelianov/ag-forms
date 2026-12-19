@@ -16,7 +16,7 @@ The goals of the local setup are:
 |---|---|---|
 | Node.js | 22 LTS (`.nvmrc`, `engines` in the root `package.json`, same as CI) | <https://nodejs.org> |
 | Azure Functions Core Tools | 4.x | `npm install -g azure-functions-core-tools@4 --unsafe-perm true` |
-| Azurite | 3.x | `npm install -g azurite` |
+| Azurite | 3.38+ (older versions reject the Blob API version used by `@azure/storage-blob`, so PAP signing fails) | `npm install -g azurite` |
 | SWA CLI (only for `dev:swa`) | 2.x | `npm install -g @azure/static-web-apps-cli` |
 
 On Windows, PowerShell must be allowed to run npm scripts:

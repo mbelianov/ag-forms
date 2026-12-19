@@ -10,6 +10,7 @@ import {
   InlineNotification,
 } from '@carbon/react';
 import { useAuth } from '../../contexts/AuthContext';
+import { homeRouteFor } from '../../utils/papPermissions';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
@@ -19,15 +20,15 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   
-  const { login, isAuthenticated } = useAuth();
+  const { login, isAuthenticated, user } = useAuth();
   const navigate = useNavigate();
 
-  // Redirect to dashboard if already authenticated
+  // Redirect to the role's home page if already authenticated
   useEffect(() => {
     if (isAuthenticated) {
-      navigate('/dashboard');
+      navigate(homeRouteFor(user?.role));
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, navigate, user?.role]);
 
   // TASK-019: Check for session-expired flag set by the 401 interceptor
   useEffect(() => {

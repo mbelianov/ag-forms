@@ -1,0 +1,17 @@
+1. Retention period for singned PDFs (confirmed by compliance)
+- 3 months on hot Azure blob tier
+- 21 months on cold tier
+- delete after 24 months
+
+2. new user role - PAP Expert
+- access only PAP Tests
+- default screen after login - Draft PAP tests
+- can see also Completed and Reviewed PAP Tests (selectable with drop down from the default screen)
+- can edit draft tests only and put them in Completed state
+- signes Completed PAP tests
+- change of the permissions of the Doctor role
+-- Create draft PAP Test (as currently)
+-- review and send via email Completed PAP tests with treatment (as currently)
+-- Can not change Completed PAP tests (resticted on UI level only, Save button disabled)
+-- Can revert Completed PAP Tests to Draft (this invalidates/delets the pdf blob, requires audit record)
+-- LAB Expert treats Reverted Draft tests same as standard Draft (no need to split between standard Draft and reverted Draft)

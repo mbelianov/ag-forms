@@ -2,8 +2,10 @@ import { Navigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { Loading } from '@carbon/react';
+import type { User } from '../types';
+import { homeRouteFor } from '../utils/papPermissions';
 
-type Role = 'admin' | 'doctor' | 'viewer';
+type Role = User['role'];
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -15,7 +17,7 @@ interface ProtectedRouteProps {
 /**
  * Protected Route component that checks authentication status and optional role.
  * Redirects to login if not authenticated.
- * Redirects to dashboard if authenticated but role doesn't match
+ * Redirects to the role's home route (dashboard, or the PAP Tests list for the expert) if authenticated but role doesn't match
  * `requiredRole` (single role) or `allowedRoles` (any of a list).
  * Shows loading state while checking authentication.
  */
@@ -45,10 +47,10 @@ export default function ProtectedRoute({ children, requiredRole, allowedRoles }:
 
   // Redirect to dashboard if role requirement not met
   if (requiredRole && user?.role !== requiredRole) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={homeRouteFor(user?.role)} replace />;
   }
   if (allowedRoles && (!user || !allowedRoles.includes(user.role))) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to={homeRouteFor(user?.role)} replace />;
   }
 
   // Render protected content if authenticated

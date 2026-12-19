@@ -31,7 +31,7 @@ export interface User extends BaseEntity {
     passwordHash: string;
     fullName: string; // Added to match API spec
     email: string;
-    role: 'admin' | 'doctor' | 'viewer';
+    role: 'admin' | 'doctor' | 'viewer' | 'pap_expert';
     createdAt: string;
     updatedAt: string;
     isActive: boolean;

@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import type { Examination, Patient } from '../../types';
+
+const authMock = vi.hoisted(() => ({ useAuth: vi.fn() }));
+vi.mock('../../contexts/AuthContext', () => authMock);
 
 import PapExaminationForm from './PapExaminationForm';
 import PapExaminationDetail from './PapExaminationDetail';
@@ -39,6 +42,11 @@ function makeExam(overrides: Partial<Examination> = {}): Examination {
   };
 }
 
+function setRole(role: string) {
+  authMock.useAuth.mockReturnValue({ user: { id: 'u', username: 'u', full_name: 'U', email: '', role } });
+}
+
+beforeEach(() => setRole('admin'));
 afterEach(cleanup);
 
 describe('PapExaminationForm', () => {
@@ -141,7 +149,7 @@ describe('PapExaminationForm', () => {
     expect(onSubmit.mock.calls[0][0]).toMatchObject({ status: 'completed', etag: 'W/"1"' });
   });
 
-  it('Save Changes on an already completed test keeps its status', async () => {
+  it('Save Changes is disabled on an already completed test (read-only, CR-2 D10)', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined);
     render(
       <PapExaminationForm
@@ -157,9 +165,10 @@ describe('PapExaminationForm', () => {
         isEdit
       />
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0][0].status).toBe('completed');
+    const save = screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(save);
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 
   it('shows the conflict message with a reload action on a concurrency conflict', async () => {
@@ -173,6 +182,53 @@ describe('PapExaminationForm', () => {
     await screen.findByText('modified by another user');
     fireEvent.click(screen.getByRole('button', { name: 'Reload latest version' }));
     expect(onReload).toHaveBeenCalled();
+  });
+
+  describe('role and status rules (CR-2)', () => {
+    const statusOptions = () =>
+      Array.from((screen.getByLabelText('Status') as HTMLSelectElement).options).map((o) => o.value);
+
+    it.each(['completed', 'reviewed'] as const)('a %s test is fully read-only with Save disabled', (status) => {
+      render(
+        <PapExaminationForm examination={makeExam({ status })} patients={patients} onSubmit={vi.fn()} onCancel={vi.fn()} isEdit />
+      );
+      ['materialSource', 'clinicalDiagnosis', 'notes', 'specimenAdequacy', 'recommendation', 'microscopicDescription'].forEach(
+        (id) => expect((document.getElementById(id) as HTMLInputElement).disabled).toBe(true)
+      );
+      expect((document.getElementById('examDate') as HTMLInputElement).disabled).toBe(true);
+      expect((screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('doctor is not offered Completed', () => {
+      setRole('doctor');
+      render(<PapExaminationForm examination={makeExam()} patients={patients} onSubmit={vi.fn()} onCancel={vi.fn()} isEdit />);
+      expect(statusOptions()).toEqual(['draft']);
+    });
+
+    it.each(['admin', 'pap_expert'])('%s is offered Completed', (role) => {
+      setRole(role);
+      render(<PapExaminationForm examination={makeExam()} patients={patients} onSubmit={vi.fn()} onCancel={vi.fn()} isEdit />);
+      expect(statusOptions()).toEqual(['draft', 'completed']);
+    });
+
+    it('expert edits cytology and notes of a draft but not the collection fields', () => {
+      setRole('pap_expert');
+      render(<PapExaminationForm examination={makeExam()} patients={patients} onSubmit={vi.fn()} onCancel={vi.fn()} isEdit />);
+      ['materialSource', 'clinicalDiagnosis', 'examDate'].forEach((id) =>
+        expect((document.getElementById(id) as HTMLInputElement).disabled).toBe(true)
+      );
+      ['notes', 'specimenAdequacy', 'recommendation', 'microscopicDescription'].forEach((id) =>
+        expect((document.getElementById(id) as HTMLInputElement).disabled).toBe(false)
+      );
+      expect((screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('doctor edits the collection fields of a draft', () => {
+      setRole('doctor');
+      render(<PapExaminationForm examination={makeExam()} patients={patients} onSubmit={vi.fn()} onCancel={vi.fn()} isEdit />);
+      expect((document.getElementById('materialSource') as HTMLSelectElement).disabled).toBe(false);
+      expect((document.getElementById('clinicalDiagnosis') as HTMLTextAreaElement).disabled).toBe(false);
+    });
   });
 
   it('switches away from PAP via the type selector', () => {

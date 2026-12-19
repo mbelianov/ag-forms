@@ -182,6 +182,7 @@ This goes to the Functions host trace — it is **not** written to the `AuditLog
 - `MAX_RESULTS = 1000` is set by requirement D4-02 ([`REQUIREMENTS.md:219`](../docs2/REQUIREMENTS.md:219)), which mandates that all matches for a given prefix are returned. Reducing this cap would require a product decision to revise D4-02, not just a security change.
 - Audit logging for search is also needed for compliance independently of the enumeration risk — any access to PII in a clinical system should be traceable.
 - Finding #9 in `security-fixes-impl-plan.md` addresses rate limiting for the `Register` endpoint via an infrastructure note; the same infrastructure recommendation applies here.
+- **CR-2 note:** The new `pap_expert` role may search patients (the expert's patient list and details are read-only and show PAP tests only, in the UI). This does not change the exposure above; it adds one more role that can call the search endpoint (see KI-027).
 
 ---
 
@@ -442,9 +443,10 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
 ## KI-017 · Completed / signed examinations are not read-only; signature state is not reset on later edits
 
 - **Source:** [`PAP-TEST-USER-STORIES.md`](PAP-TEST-USER-STORIES.md) Section 0 item 7, Story 4 edge cases, Section 5 "Other items deferred".
-- **Description:** Read-only locking of `completed` (and signed) examinations is not implemented for **any** examination type. Consequences for `pap_test` in this iteration (accepted risk):
+- **CR-2 update:** For `pap_test` the "setting a signed test back to `draft`" part is resolved: a status change from `completed`/`reviewed` to `draft` in `UpdateExamination` now clears `isSigned` and the signer, signature and PDF fields, deletes the PDF blob and writes the `PAP_REVERTED_TO_DRAFT` audit event (the "Revert to Draft" action). The UI also makes completed/reviewed PAP tests read-only. Field edits through the API on a completed/signed test are still accepted (see KI-024, KI-027).
+- **Description:** Read-only locking of `completed` (and signed) examinations on the server is not implemented for **any** examination type. Consequences for `pap_test` in this iteration (accepted risk):
   - a test can be modified between `completed` and PDF creation; the PDF reflects the Table data at signing time;
-  - a later edit, or setting a signed test back to `draft`, does **not** reset `isSigned`, signer fields, `pdfBlobName` or `pdfSha256`, and does not update an already stored PDF.
+  - a later edit through the API of a signed test does **not** reset `isSigned`, signer fields, `pdfBlobName` or `pdfSha256`, and does not update an already stored PDF (only a revert to `draft` does).
 - **Reason for deferral:** Stated as an accepted risk; the locking is to be introduced for **all** exam types at a later stage.
 - **Suggested iteration:** Dedicated cross-exam-type iteration, designed together with KI-016.
 - **Related context / dependencies:** Touches [`UpdateExamination.ts`](../api/src/functions/examinations/UpdateExamination.ts), `DeleteExamination` rules and all exam forms. Existing `reviewed`/`completed` transitions have no restrictions today (Story 8 AC8). "Recreate PDF" (Story 7) is the only supported way to refresh a stored PDF.
@@ -496,7 +498,8 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
   - If a blob delete fails during examination/patient delete, the soft delete still succeeds, the failure is logged and audited, and the user is **not** informed (O-8). The orphan is removed by the lifecycle rule at the latest.
   - Retention is enforced by an Azure Storage lifecycle policy only. It runs about once a day, so physical deletion can lag the nominal retention end by about a day, and a new/edited policy can take up to 24 h to apply. No expiry date is stored on the record; blob existence is the only authority.
   - Storage account must be general-purpose v2, without hierarchical namespace and without blob soft delete/versioning. Only **one** lifecycle policy per account (PAP rules must be merged with existing ones).
-  - The retention period exists only in the lifecycle policy (no application setting); changing it means re-running `verify-storage-account.ps1 -Apply` with the new `-RetentionDays`.
+  - The retention periods exist only in the lifecycle policy (no application setting); changing them means re-running `verify-storage-account.ps1 -Apply` with the new `-ColdDays` / `-DeleteDays`.
+  - CR-2: a revert to `draft` deletes the PDF blob. If that delete fails, the blob is re-tagged `state=pending` and removed by the orphan rule 14 days after the blob was created; the failure is audited (`PAP_BLOB_DELETE_FAILED`) and the user is not informed. Deleting a blob that was already moved to the Cold tier less than 90 days earlier incurs an early-deletion charge (accepted, rare).
   - The ZIP password format `DDMMYYYY` (8 digits) is accepted although short, and the doctor may send an unencrypted ZIP (Windows Explorer cannot open AES ZIPs).
 - **Reason for deferral:** Product-owner decisions (O-2, O-8, O-10/O-11).
 - **Suggested iteration:** Revisit with KI-020 (purging) or if retention must become a hard serving cutoff.
@@ -509,12 +512,13 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
 ## KI-022 · PAP Test: blob retention policy is not checked against PHI compliance rules
 
 - **Source:** [`PAP-TEST-USER-STORIES.md`](PAP-TEST-USER-STORIES.md) Story 12 (lifecycle retention); [`infra/pap-pdf-storage/`](../infra/pap-pdf-storage/README.md).
-- **Description:** The lifecycle policy applied to the storage account (delete signed PAP PDFs 90 days after creation; orphan `pending` blobs after 1 day) uses a retention value (default 90 days) chosen as a technical default. It has **not** been checked against the compliance rules that apply to protected health information (PHI) / medical records (legal minimum and maximum retention, deletion and audit requirements, GDPR). Signed PAP PDFs are medical documents containing patient data, so the real retention requirement may differ from 90 days. The PDFs are also kept in a single storage tier (no tiering), and nothing but the lifecycle policy governs their lifetime.
+- **CR-2 update:** The product owner confirmed the periods: move to the Cold tier 90 days after creation and delete 730 days (24 months) after creation (`lifecycle-policy.template.json`, `verify-storage-account.ps1 -ColdDays -DeleteDays`). Tiering is therefore implemented. The policy on the real storage account must still be re-applied by the product owner, because the policy there deletes after 90 days. Still open: WORM / immutability, and the early-deletion charge for Cold blobs deleted within 90 days of the move (accepted, A3).
+- **Description:** The lifecycle policy originally applied to the storage account (delete signed PAP PDFs 90 days after creation; orphan `pending` blobs after 1 day) used a retention value (default 90 days) chosen as a technical default. It had **not** been checked against the compliance rules that apply to protected health information (PHI) / medical records (legal minimum and maximum retention, deletion and audit requirements, GDPR). Signed PAP PDFs are medical documents containing patient data. WORM and a formal compliance review are still open.
 - **TODO:**
   - Check the retention period and the deletion behaviour against the applicable compliance rules (PHI / medical-record retention, GDPR, any customer or national requirements) and record the result.
   - Implement retention properly with Azure Storage access tiers (for example hot → cool → cold/archive for long-term retention, and a deletion rule only where the rules allow it), instead of only deleting after N days.
   - Re-check what this brings at blob level: archive-tier blobs cannot be read without rehydration (the app serves PDFs on request); lifecycle policy limits (one policy per account, runs about once a day, blob index tag filters); and whether immutability (WORM), soft delete or versioning is required, since the current design needs soft delete and versioning to be disabled (see KI-021).
-- **Reason for deferral:** The compliance requirements have not been collected yet; 90 days is a placeholder that is easy to change (`verify-storage-account.ps1 -Apply -RetentionDays <n>`).
+- **Reason for deferral:** The full compliance requirements have not been collected yet; the periods are easy to change (`verify-storage-account.ps1 -Apply -ColdDays <n> -DeleteDays <n>`).
 - **Suggested iteration:** Before the PAP test feature is used with real patient data in production; together with KI-020 (purging of soft-deleted records) and the GDPR work (KI-006, KI-013 KL-01).
 - **Related context / dependencies:** KI-020, KI-021, [`lifecycle-policy.template.json`](../infra/pap-pdf-storage/lifecycle-policy.template.json), [`verify-storage-account.ps1`](../infra/pap-pdf-storage/verify-storage-account.ps1). The retention value exists only in the lifecycle policy (no application setting), so changing it needs no code change.
 - **Priority:** P2 · Medium (P1 if production use with real patient data is planned before the check)
@@ -541,9 +545,9 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
 ## KI-024 · PAP Test: the status lock after `completed` is enforced in the UI only
 
 - **Source:** PAP form alignment with `ExaminationForm` (T10 follow-up); decision of the product owner.
-- **Description:** In [`PapExaminationForm.tsx`](../frontend/src/features/examinations/PapExaminationForm.tsx) the Status dropdown (Draft / Completed) is editable for a new test and for a draft, and read-only once the test is `completed` or `reviewed`. The server does not enforce this: [`UpdateExamination.ts`](../api/src/functions/examinations/UpdateExamination.ts) accepts any `status` value on update. Consequences:
-  - an API client (or a stale browser tab) can set a `completed` / `reviewed` pap_test back to `draft`;
-  - the cytology fields stay editable after `completed` and the form still saves them, which can change the content of a test that is already signed; the stored PDF is not regenerated (see KI-017);
+- **CR-2 update:** In the UI a completed or reviewed PAP test is now fully read-only (all fields and Save disabled, D10); the only way to change it is "Revert to Draft", which invalidates the signature and deletes the PDF. The server still does not enforce the lock.
+- **Description:** In [`PapExaminationForm.tsx`](../frontend/src/features/examinations/PapExaminationForm.tsx) the form is read-only once the test is `completed` or `reviewed`. The server does not enforce this: [`UpdateExamination.ts`](../api/src/functions/examinations/UpdateExamination.ts) accepts any `status` value and field edits on update (only a change back to `draft` triggers the revert side effect). Consequences:
+  - an API client (or a stale browser tab) can edit the cytology fields of a `completed` / `reviewed` pap_test, which can change the content of a test that is already signed; the stored PDF is not regenerated (see KI-017);
   - `reviewed` is set by the server after the ZIP e-mail and is intentionally not selectable in the dropdown.
 - **Reason for deferral:** Product-owner decision: no server-side enforcement for now.
 - **Suggested iteration:** Together with KI-017 (read-only locking of completed / signed examinations for all exam types): reject status regressions and field edits for `completed` / signed `pap_test` in `UpdateExamination`, and decide whether an explicit "reopen" action is needed.
@@ -556,7 +560,8 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
 ## KI-025 · PAP Test: the unsigned preview can differ from the PDF that is signed later
 
 - **Source:** CR-1 (T18, T20); risk noted at implementation time.
-- **Description:** The sign-review dialog, Print and the unsigned ZIP e-mail use `GET /v1/examinations/{id}/pdf-preview`, which renders the **current** stored data on demand. The signed PDF is rendered again at signing time. If the test is edited between the review and the signature (a completed test stays editable, see KI-017 / KI-024), the signed PDF can differ from the one the lab specialist reviewed. The bulk sign re-reads the pending list before signing, but it does not compare content.
+- **CR-2 update:** Since completed tests are read-only in the UI, the gap only exists through API clients or a revert, edit and re-complete sequence between a review and the signature. The server does not compare content.
+- **Description:** The sign-review dialog, Print and the unsigned ZIP e-mail use `GET /v1/examinations/{id}/pdf-preview`, which renders the **current** stored data on demand. The signed PDF is rendered again at signing time. If the test is edited between the review and the signature (not blocked on the server, see KI-017 / KI-024), the signed PDF can differ from the one the lab specialist reviewed. The bulk sign re-reads the pending list before signing, but it does not compare content.
 - **Reason for deferral:** No read-only locking of `completed` tests yet; a content hash or `etag` check between review and signing would be a new design item.
 - **Suggested iteration:** With KI-017 / KI-024: lock `completed` tests, or have the review dialog pass the reviewed `etag` per test to `sign` and refuse a stale one.
 - **Related context / dependencies:** KI-016, KI-017, KI-024. [`BulkSignReviewModal.tsx`](../frontend/src/features/examinations/BulkSignReviewModal.tsx), [`GetPapPdfPreview.ts`](../api/src/functions/examinations/GetPapPdfPreview.ts).
@@ -565,11 +570,30 @@ For an FT twins exam, the same blob also carries `twin2_ft_biometry`, `twin2_ft_
 
 ---
 
-## KI-026 · Local Azurite rejects the Blob API version used by the SDK
+## KI-026 · Local Azurite rejects the Blob API version used by the SDK (resolved)
 
 - **Source:** Manual check of CR-1 under `swa start`.
 - **Description:** With the Azurite version installed on the development machine, blob requests fail with "API version 2026-04-06 is not supported by Azurite". Table operations work, but signing a PAP test (which stores the PDF in the `pap-pdfs` container) returns an error locally. The API test suites mock the blob service and are not affected. Not an application defect.
 - **Workaround:** Upgrade Azurite (`npm i -g azurite@latest`) or start it with `--skipApiVersionCheck`.
 - **Reason for deferral:** Local environment only.
 - **Priority:** P3 · Low
-- **Status:** Open (environment).
+- **Status:** Resolved. Azurite was upgraded to 3.38.0 on the development machine; it supports Blob API versions up to `2026-10-06`, which includes `2026-04-06` used by `@azure/storage-blob` 12.32.0. Real PAP test signing (the signed PDF stored in `pap-pdfs`) is confirmed with this version. Keep Azurite at 3.38.0 or newer for local signing.
+
+---
+
+## KI-027 · PAP Test: Expert and Doctor restrictions are enforced in the UI only
+
+- **Source:** CR-2 ([`pap-expert-role-plan.md`](pap-expert-role-plan.md), decisions D1, D16).
+- **Description:** The new `pap_expert` role and the Doctor restrictions are implemented in the UI. The server only knows the role (the allowlists of the PAP report endpoints, user management and validation) and the revert side effect of `PUT /v1/examinations/{id}` (D13). The server does **not** enforce:
+  - any logged-in user can read other examination types and patient data through the API (the expert sees only PAP tests in the UI; see also KI-006 for patient search enumeration);
+  - the expert can create PAP tests and edit the collection fields (patient, date, material source, clinical diagnosis) through the API;
+  - the doctor can set a PAP test to `completed` through the API;
+  - completed / reviewed tests can be edited through the API (see KI-017, KI-024);
+  - who may revert, and from which status, is not checked: any role allowed to update examinations can set `completed` / `reviewed` back to `draft`, including a doctor reverting a `reviewed` test;
+  - a recreated PDF is rendered from the currently stored data, so cytology changed through the API on a signed test would appear in it, and the patient's current birth date is read at recreate time;
+  - the recreating user (doctor or admin) becomes the signer of record (`signedBy`, `signedByName`); the original signer stays only in the `PAP_PDF_RECREATED` audit event (D16).
+- **Reason for deferral:** Product-owner decision (D1): UI-only restrictions in this iteration.
+- **Suggested iteration:** Server-side enforcement of the role matrix together with KI-017 / KI-024 (read-only locking of completed / signed examinations).
+- **Related context / dependencies:** KI-006, KI-016, KI-017, KI-024, KI-025. [`UpdateExamination.ts`](../api/src/functions/examinations/UpdateExamination.ts), [`papPermissions.ts`](../frontend/src/utils/papPermissions.ts) (the single UI source of the matrix).
+- **Priority:** P2 · Medium (clinical-record integrity, data access)
+- **Status:** Open (accepted risk).

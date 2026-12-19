@@ -332,6 +332,29 @@ describe('PAP Sign / GetPdf / RecreatePdf (T6)', () => {
             const resp = await signExamination(signReq, mockInvocationContext());
             expect(resp.status).toBe(403);
         });
+
+        test('pap_expert role can sign a completed pap_test (CR-2)', async () => {
+            const doctor = await createTestUser('doctor');
+            const expert = await createTestUser('pap_expert');
+            const patient = await createTestPatient();
+            const createResp = await createExamination(mockHttpRequest('POST', {
+                patientId: patient.patientId,
+                examDate: new Date().toISOString(),
+                status: 'completed',
+                examinationType: 'pap_test',
+                data: { fetuses: [{ index: 0, pap: {
+                    specimenAdequacy: 'Satisfactory',
+                    generalCategorization: 'Negative for Intraepithelial Lesion or Malignancy',
+                    bethesdaInterpretation: 'NILM'
+                } }] }
+            }, { cookie: `session_token=${doctor.token}` }), mockInvocationContext());
+            const examinationId = parseBody(createResp).data.examination.examinationId;
+
+            const signReq = mockHttpRequest('POST', {}, { cookie: `session_token=${expert.token}` });
+            (signReq as any).params = { id: examinationId };
+            const resp = await signExamination(signReq, mockInvocationContext());
+            expect(resp.status).toBe(200);
+        });
     });
 
     // ── GetPapPdf ──────────────────────────────────────────────────────────────
@@ -427,6 +450,19 @@ describe('PAP Sign / GetPdf / RecreatePdf (T6)', () => {
             const resp = await getPapPdf(pdfReq, mockInvocationContext());
             expect(resp.status).toBe(200);
         });
+
+        test('pap_expert role can download PDF (CR-2)', async () => {
+            const doctor = await createTestUser('doctor');
+            const expert = await createTestUser('pap_expert');
+            const patient = await createTestPatient();
+            const { examinationId } = await createSignedPapExam(doctor, patient);
+
+            const pdfReq = mockHttpRequest('GET', null, { cookie: `session_token=${expert.token}` });
+            (pdfReq as any).params = { id: examinationId };
+            const resp = await getPapPdf(pdfReq, mockInvocationContext());
+            expect(resp.status).toBe(200);
+        });
+
     });
 
     // ── GetPapPdfPreview (CR-1) ────────────────────────────────────────────────
@@ -496,6 +532,15 @@ describe('PAP Sign / GetPdf / RecreatePdf (T6)', () => {
             const id = await createUnsigned(doctor, patient, 'draft');
 
             expect((await preview(viewer.token, id)).status).toBe(200);
+        });
+
+        test('pap_expert role can preview (CR-2)', async () => {
+            const doctor = await createTestUser('doctor');
+            const expert = await createTestUser('pap_expert');
+            const patient = await createTestPatient();
+            const id = await createUnsigned(doctor, patient, 'draft');
+
+            expect((await preview(expert.token, id)).status).toBe(200);
         });
 
         test('returns 409 for a signed exam (the signed PDF is served by /pdf)', async () => {

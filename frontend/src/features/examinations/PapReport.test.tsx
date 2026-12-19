@@ -12,6 +12,8 @@ const examinationServiceMock = vi.hoisted(() => ({
   getPapPdfPreview: vi.fn(),
   recreatePapPdf: vi.fn(),
   markPapReviewed: vi.fn(),
+  signExamination: vi.fn(),
+  revertPapToDraft: vi.fn(),
 }));
 
 vi.mock('../../services/patientService', () => ({ patientService: patientServiceMock }));
@@ -20,6 +22,7 @@ vi.mock('../../services/examinationService', () => ({ examinationService: examin
 
 import PapEmailModal from './PapEmailModal';
 import PapReportActions from './PapReportActions';
+import PapRevertModal from './PapRevertModal';
 import { usePapReport } from '../../hooks/usePapReport';
 
 // jsdom has no ResizeObserver, which Carbon's Modal/TextArea use.
@@ -217,11 +220,24 @@ describe('PapEmailModal', () => {
 
 // ── Report actions + hook ──────────────────────────────────────────────────
 
-function Harness({ exam, canEdit = true }: { exam: Examination; canEdit?: boolean }) {
-  const report = usePapReport(exam, canEdit, vi.fn());
+function Harness({
+  exam,
+  canEdit = true,
+  canRevert = false,
+  canSign = false,
+  onChanged = vi.fn(),
+}: {
+  exam: Examination;
+  canEdit?: boolean;
+  canRevert?: boolean;
+  canSign?: boolean;
+  onChanged?: () => void;
+}) {
+  const report = usePapReport(exam, canEdit, onChanged, canRevert, canSign);
   return (
     <>
       <PapReportActions report={report} canEdit={canEdit} />
+      <PapRevertModal examination={exam} report={report} />
       {report.error && <div role="alert">{report.error}</div>}
       {report.info && <div data-testid="info">{report.info}</div>}
     </>
@@ -321,6 +337,118 @@ describe('PapReportActions', () => {
     render(<Harness exam={makeExam({ pdfBlobName: undefined })} />);
     fireEvent.click(screen.getByRole('button', { name: 'Recreate PDF' }));
     await waitFor(() => expect(examinationServiceMock.recreatePapPdf).toHaveBeenCalledWith('exam-1'));
+  });
+
+  describe('Sign', () => {
+    const unsignedCompleted = () => makeExam({ isSigned: false, pdfBlobName: undefined, status: 'completed' });
+
+    it('is offered for an unsigned completed test when the role may sign, even without email rights', () => {
+      render(<Harness exam={unsignedCompleted()} canEdit={false} canSign />);
+      expect(screen.getByRole('button', { name: 'Sign' })).toBeTruthy();
+    });
+
+    it('is not offered when the role may not sign', () => {
+      render(<Harness exam={unsignedCompleted()} />);
+      expect(screen.queryByRole('button', { name: 'Sign' })).toBeNull();
+    });
+
+    it.each(['draft', 'reviewed'] as const)('is not offered for a %s test', (status) => {
+      render(<Harness exam={makeExam({ isSigned: false, pdfBlobName: undefined, status })} canSign />);
+      expect(screen.queryByRole('button', { name: 'Sign' })).toBeNull();
+    });
+
+    it('is not offered for an already signed test', () => {
+      render(<Harness exam={makeExam()} canSign />);
+      expect(screen.queryByRole('button', { name: 'Sign' })).toBeNull();
+    });
+
+    it('signs through the service and reloads the test', async () => {
+      examinationServiceMock.signExamination.mockResolvedValue({ isSigned: true, examinationId: 'exam-1' });
+      const onChanged = vi.fn();
+      render(<Harness exam={unsignedCompleted()} canSign onChanged={onChanged} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+      await waitFor(() => expect(examinationServiceMock.signExamination).toHaveBeenCalledWith('exam-1'));
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    });
+
+    it('shows a failure as an error without reloading', async () => {
+      examinationServiceMock.signExamination.mockRejectedValue(
+        new Error('Signing service unavailable', { cause: { response: { status: 502 } } })
+      );
+      const onChanged = vi.fn();
+      render(<Harness exam={unsignedCompleted()} canSign onChanged={onChanged} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Signing service unavailable'));
+      expect(onChanged).not.toHaveBeenCalled();
+    });
+
+    it('shows a concurrent-sign conflict as an error and reloads the latest version', async () => {
+      examinationServiceMock.signExamination.mockRejectedValue(
+        new Error('signed concurrently', { cause: { response: { status: 409 } } })
+      );
+      const onChanged = vi.fn();
+      render(<Harness exam={unsignedCompleted()} canSign onChanged={onChanged} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Sign' }));
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('signed concurrently'));
+      expect(onChanged).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Revert to Draft (CR-2)', () => {
+    it('is not offered unless the role allows it', () => {
+      render(<Harness exam={makeExam()} />);
+      expect(screen.queryByRole('button', { name: 'Revert to Draft' })).toBeNull();
+    });
+
+    it('is not offered for a draft even if the role allows it', () => {
+      render(<Harness exam={makeExam({ status: 'draft', isSigned: false, pdfBlobName: undefined })} canRevert />);
+      expect(screen.queryByRole('button', { name: 'Revert to Draft' })).toBeNull();
+    });
+
+    it('is offered without Email/Recreate for a role that may only print and revert', () => {
+      render(<Harness exam={makeExam()} canEdit={false} canRevert />);
+      expect(screen.getByRole('button', { name: 'Revert to Draft' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: /Email/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Mark as reviewed' })).toBeNull();
+    });
+
+    it('is also offered when the stored PDF is missing', () => {
+      render(<Harness exam={makeExam({ pdfBlobName: undefined })} canEdit={false} canRevert />);
+      expect(screen.getByRole('button', { name: 'Revert to Draft' })).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Recreate PDF' })).toBeNull();
+    });
+
+    it('asks for confirmation, warns about the PDF and reverts through the service', async () => {
+      examinationServiceMock.revertPapToDraft.mockResolvedValue(undefined);
+      const exam = makeExam();
+      const onChanged = vi.fn();
+      render(<Harness exam={exam} canRevert onChanged={onChanged} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Revert to Draft' }));
+      expect(screen.getByText(/signature and the stored PDF will be deleted/)).toBeTruthy();
+      expect(screen.queryByText(/may already have been emailed/)).toBeNull();
+      expect(examinationServiceMock.revertPapToDraft).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+      await waitFor(() => expect(examinationServiceMock.revertPapToDraft).toHaveBeenCalledWith(exam));
+      await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    });
+
+    it('warns that a reviewed test may already have been emailed', () => {
+      render(<Harness exam={makeExam({ status: 'reviewed' })} canRevert />);
+      fireEvent.click(screen.getByRole('button', { name: 'Revert to Draft' }));
+      expect(screen.getByText(/may already have been emailed/)).toBeTruthy();
+    });
+
+    it('shows a conflict as an error and reloads the latest version', async () => {
+      examinationServiceMock.revertPapToDraft.mockRejectedValue(
+        Object.assign(new Error('modified by another user'), { isConcurrencyConflict: true })
+      );
+      const onChanged = vi.fn();
+      render(<Harness exam={makeExam()} canRevert onChanged={onChanged} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Revert to Draft' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+      await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('modified by another user'));
+      expect(onChanged).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('marks the test as reviewed and shows conflicts as errors', async () => {

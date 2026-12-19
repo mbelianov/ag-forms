@@ -211,15 +211,18 @@ Account requirements (all checked by `verify-storage-account.ps1`):
 - General-purpose v2, **hierarchical namespace disabled** (blob index tags do not work with lifecycle management on HNS accounts)
 - **Blob soft delete, container soft delete and versioning disabled**, otherwise deleted PDFs outlive the retention period
 - Public blob access disabled, TLS 1.2 or higher
+- Default access tier **Hot** (the script warns otherwise)
+
+Retention: a signed PDF moves to the **Cold** tier 90 days after creation and is deleted 730 days (24 months) after creation. A PDF that is still tagged `state=pending` is deleted after 14 days. The application normally sets `state=committed` right after signing (with retries) and re-tags a referenced blob `committed` whenever it is read, so only real orphans remain `pending`.
 
 Steps (needs `az login` with rights on the storage account):
-1. Read-only check: `./infra/pap-pdf-storage/verify-storage-account.ps1 -ResourceGroup <rg> -AccountName <account> -RetentionDays 90`
-2. If it passes, apply the policy with `-Apply`. A storage account has **one** lifecycle policy; the script stops if other rules exist (merge them into the template, or use `-Force` only to replace them on purpose).
-3. Record the result of the check in the release notes. (`-RetentionDays` is the only place the retention value is set; the application has no retention setting.)
+1. Read-only check: `./infra/pap-pdf-storage/verify-storage-account.ps1 -ResourceGroup <rg> -AccountName <account>`
+2. If it passes, apply the policy with `-ColdDays 90 -DeleteDays 730 -Apply`. A storage account has **one** lifecycle policy; the script stops if other rules exist (merge them into the template, or use `-Force` only to replace them on purpose). **A policy that still deletes after 90 days must be replaced**, otherwise signed PDFs are deleted too early.
+3. Record the result of the check in the release notes. (`-ColdDays` and `-DeleteDays` are the only place the retention values are set; the application has no retention setting.)
 
 The PDFs use the same `AZURE_STORAGE_CONNECTION_STRING` as the tables (no separate blob setting). The container name `pap-pdfs` and the `pap/` blob prefix are fixed in the application, not configurable, because the lifecycle policy filters on them; if either ever changes, change `lifecycle-policy.template.json` and re-run the script with `-Apply`.
 
-Behaviour to expect: a new or edited policy can take up to 24 hours to take effect, and deletion can lag the nominal retention end by about a day. If the retention value is changed later, re-run the script with `-Apply` and the new `-RetentionDays`; nothing else needs updating.
+Behaviour to expect: a new or edited policy can take up to 24 hours to take effect, and tiering and deletion can lag the nominal day counts by about a day. If a value is changed later, re-run the script with `-Apply` and the new `-ColdDays` / `-DeleteDays`; nothing else needs updating.
 
 ### Progressive web app and service worker
 
@@ -533,7 +536,7 @@ The operations team should maintain procedures for:
 - [ ] SWA application settings configured, including `JWT_SECRET`, `AZURE_STORAGE_CONNECTION_STRING`, `ALLOWED_ORIGIN` and `EMAIL_CREDENTIALS_ENCRYPTION_KEY` (64 hex chars, set **before** release)
 - [ ] Managed identity permissions assigned
 - [ ] Storage tables created
-- [ ] PAP PDF storage verified with `infra/pap-pdf-storage/verify-storage-account.ps1` and the lifecycle policy applied (retention is set only via `-RetentionDays`)
+- [ ] PAP PDF storage verified with `infra/pap-pdf-storage/verify-storage-account.ps1` and the lifecycle policy applied (retention is set only via `-ColdDays` and `-DeleteDays`)
 - [ ] Backup and retention strategy configured
 - [ ] DNS and custom domains configured
 - [ ] TLS certificates validated

@@ -188,6 +188,7 @@ export default function CreateUserPage() {
               <SelectItem value="admin" text="Admin" />
               <SelectItem value="doctor" text="Doctor" />
               <SelectItem value="viewer" text="Viewer" />
+              <SelectItem value="pap_expert" text="PAP Expert" />
             </Select>
             <Stack orientation="horizontal" gap={4}>
               <Button type="submit" disabled={isSubmitting}>{isSubmitting ? 'Creating…' : 'Create User'}</Button>

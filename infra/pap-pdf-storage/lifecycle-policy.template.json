@@ -11,7 +11,8 @@
         },
         "actions": {
           "baseBlob": {
-            "delete": { "daysAfterCreationGreaterThan": __RETENTION_DAYS__ }
+            "tierToCold": { "daysAfterCreationGreaterThan": __COLD_DAYS__ },
+            "delete": { "daysAfterCreationGreaterThan": __DELETE_DAYS__ }
           }
         }
       }
@@ -28,7 +29,7 @@
         },
         "actions": {
           "baseBlob": {
-            "delete": { "daysAfterCreationGreaterThan": 1 }
+            "delete": { "daysAfterCreationGreaterThan": 14 }
           }
         }
       }

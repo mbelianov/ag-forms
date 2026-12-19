@@ -1,7 +1,10 @@
 /**
- * PapDraftsPage.tsx — draft PAP test list and patient-name lookup (T11 / Story 2).
+ * PapDraftsPage.tsx — "PAP Tests" list and patient-name lookup (T11 / Story 2, CR-2 T25).
  *
- * - Range list: `GET /v1/examinations?examination_type=pap_test&status=draft&from_date&to_date`, all pages are
+ * - Status dropdown (Draft / Completed / Reviewed; the expert is not offered Reviewed); the initial value depends
+ *   on the role (expert: Draft, doctor/admin: Completed). Draft rows open in edit mode, other rows open the
+ *   read-only details view.
+ * - Range list: `GET /v1/examinations?examination_type=pap_test&status=<status>&from_date&to_date`, all pages are
  *   followed (page size 100) and only then sorted by patient name on the client.
  * - Name lookup (D2), submitted only by Enter / button — never on keystroke or debounce:
  *     mode A (default): /v1/patients-search → pick patient → drafts by patient_id
@@ -21,6 +24,8 @@ import {
   ActionableNotification,
   RadioButton,
   RadioButtonGroup,
+  Select,
+  SelectItem,
   Table,
   TableBody,
   TableCell,
@@ -31,11 +36,15 @@ import {
   TextInput,
   Tile,
 } from '@carbon/react';
-import { Edit, Renew, Search } from '@carbon/icons-react';
+import { Edit, Renew, Search, View } from '@carbon/icons-react';
 import BulkSignControl from './BulkSignControl';
+import { useAuth } from '../../contexts/AuthContext';
 import { examinationService } from '../../services/examinationService';
 import { patientService } from '../../services/patientService';
 import { formatDateShort } from '../../utils/formatters';
+import { getSignedTag } from '../../utils/statusHelpers';
+import { canBulkSign, canFilterByStatus, defaultPapListStatus, homeRouteFor } from '../../utils/papPermissions';
+import type { PapStatus } from '../../utils/papPermissions';
 import {
   PAP_PAGE_SIZE,
   PAP_ROW_CAP,
@@ -73,11 +82,21 @@ function isAbort(err: unknown): boolean {
   return e?.name === 'AbortError' || e?.name === 'CanceledError' || e?.code === 'ERR_CANCELED';
 }
 
+const STATUS_OPTIONS: Array<{ value: PapStatus; label: string }> = [
+  { value: 'draft', label: 'Draft' },
+  { value: 'completed', label: 'Completed' },
+  { value: 'reviewed', label: 'Reviewed' },
+];
+
 export default function PapDraftsPage() {
   const navigate = useNavigate();
-  // A draft opens straight in edit mode; Cancel / save on the edit page returns to this list.
-  const openForEdit = (examinationId: string) =>
-    navigate(`/examinations/${examinationId}/edit`, { state: { returnTo: '/examinations/pap-drafts' } });
+  const { user } = useAuth();
+  const [status, setStatus] = useState<PapStatus>(() => defaultPapListStatus(user?.role));
+  // A draft opens straight in edit mode (Cancel / save returns to this list); other statuses open the read-only details.
+  const openRow = (exam: Examination) =>
+    exam.status === 'draft'
+      ? navigate(`/examinations/${exam.examinationId}/edit`, { state: { returnTo: '/examinations/pap-drafts' } })
+      : navigate(`/examinations/${exam.examinationId}`);
   const initial = defaultRange(toISODate(new Date()));
 
   const [fromDate, setFromDate] = useState(initial.from);
@@ -116,6 +135,7 @@ export default function PapDraftsPage() {
 
   const runLoad = useCallback(
     async (
+      st: PapStatus,
       fetchFor: (token: string | undefined, signal: AbortSignal) => ReturnType<typeof examinationService.getExaminations>,
       opts: { hintFrom?: string; emptyMessage?: string }
     ) => {
@@ -133,8 +153,8 @@ export default function PapDraftsPage() {
         }
         setIsLoading(false);
 
-        // Older-drafts hint: non-blocking, silent on failure, once per range change / refresh.
-        if (opts.hintFrom && !result.capped) {
+        // Older-drafts hint (Draft only): non-blocking, silent on failure, once per range change / refresh.
+        if (opts.hintFrom && st === 'draft' && !result.capped) {
           const range = hintRange(opts.hintFrom);
           const exists = await hasOlderDraft(
             (token) =>
@@ -155,7 +175,7 @@ export default function PapDraftsPage() {
         if (isAbort(err) || id !== requestId.current) return;
         // Never present a partial list as complete.
         setRows([]);
-        setError(err instanceof Error ? err.message : 'Failed to load draft PAP tests');
+        setError(err instanceof Error ? err.message : 'Failed to load PAP tests');
         setIsLoading(false);
       }
     },
@@ -163,14 +183,15 @@ export default function PapDraftsPage() {
   );
 
   const loadRange = useCallback(
-    (from: string, to: string) => {
+    (from: string, to: string, st: PapStatus) => {
       setView({ kind: 'range' });
       const run = () =>
         runLoad(
+          st,
           (token, signal) =>
             examinationService.getExaminations({
               examinationType: 'pap_test',
-              status: 'draft',
+              status: st,
               from_date: from,
               to_date: to,
               pageSize: PAP_PAGE_SIZE,
@@ -186,20 +207,21 @@ export default function PapDraftsPage() {
   );
 
   const loadForPatient = useCallback(
-    (patient: Patient) => {
+    (patient: Patient, st: PapStatus) => {
       setView({ kind: 'search', label: patient.name });
       const run = () =>
         runLoad(
+          st,
           (token, signal) =>
             examinationService.getExaminations({
               patientId: patient.patientId,
               examinationType: 'pap_test',
-              status: 'draft',
+              status: st,
               pageSize: PAP_PAGE_SIZE,
               continuationToken: token,
               signal,
             }),
-          { emptyMessage: `No draft PAP test found for ${patient.name}.` }
+          { emptyMessage: `No ${st} PAP test found for ${patient.name}.` }
         );
       lastLoad.current = run;
       return run();
@@ -208,20 +230,21 @@ export default function PapDraftsPage() {
   );
 
   const loadByName = useCallback(
-    (name: string) => {
+    (name: string, st: PapStatus) => {
       setView({ kind: 'search', label: name });
       const run = () =>
         runLoad(
+          st,
           (token, signal) =>
             examinationService.getExaminations({
               patientName: name,
               examinationType: 'pap_test',
-              status: 'draft',
+              status: st,
               pageSize: PAP_PAGE_SIZE,
               continuationToken: token,
               signal,
             }),
-          { emptyMessage: `No draft PAP test found for "${name}".` }
+          { emptyMessage: `No ${st} PAP test found for "${name}".` }
         );
       lastLoad.current = run;
       return run();
@@ -232,7 +255,7 @@ export default function PapDraftsPage() {
   // Initial load (default range). Subsequent loads are explicit user actions.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadRange(initial.from, initial.to);
+    void loadRange(initial.from, initial.to, status);
     return () => abortRef.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -256,7 +279,7 @@ export default function PapDraftsPage() {
       return;
     }
     if (mode === 'B') {
-      await loadByName(name);
+      await loadByName(name, status);
       return;
     }
     const { ac, id } = begin();
@@ -270,7 +293,7 @@ export default function PapDraftsPage() {
       if (found.length === 0) {
         setInfoMessage(`No patient found for "${name}".`);
       } else if (found.length === 1) {
-        await loadForPatient(found[0]);
+        await loadForPatient(found[0], status);
       } else {
         setCandidates(found);
         setInfoMessage(`${found.length} patients match "${name}". Select one:`);
@@ -288,7 +311,15 @@ export default function PapDraftsPage() {
 
   const handleClear = () => {
     setQuery('');
-    void loadRange(fromDate, toDate);
+    void loadRange(fromDate, toDate, status);
+  };
+
+  // Switching the status returns to the range list for the new status (the choice is not persisted).
+  const handleStatusChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const next = e.target.value as PapStatus;
+    setStatus(next);
+    setQuery('');
+    void loadRange(fromDate, toDate, next);
   };
 
   const handleRangeChange = (dates: Date[]) => {
@@ -297,14 +328,14 @@ export default function PapDraftsPage() {
     const to = toISODate(dates[1]);
     setFromDate(from);
     setToDate(to);
-    void loadRange(from, to);
+    void loadRange(from, to, status);
   };
 
   const handleExtendRange = () => {
     const { from } = hintRange(fromDate);
     setFromDate(from);
     setDatePickerKey((k) => k + 1);
-    void loadRange(from, toDate);
+    void loadRange(from, toDate, status);
   };
 
   const handleRefresh = () => {
@@ -312,18 +343,19 @@ export default function PapDraftsPage() {
   };
 
   const showRangeControls = view.kind === 'range';
+  const isDraftList = status === 'draft';
 
   return (
     <div style={{ padding: '2rem', maxWidth: '1200px', margin: '0 auto' }}>
       <Breadcrumb noTrailingSlash style={{ marginBottom: '1rem' }}>
-        <BreadcrumbItem href="/dashboard">Home</BreadcrumbItem>
-        <BreadcrumbItem isCurrentPage>Draft PAP Tests</BreadcrumbItem>
+        <BreadcrumbItem href={homeRouteFor(user?.role)}>Home</BreadcrumbItem>
+        <BreadcrumbItem isCurrentPage>PAP Tests</BreadcrumbItem>
       </Breadcrumb>
 
-      <h1 style={{ marginBottom: '1.5rem' }}>Draft PAP Tests</h1>
+      <h1 style={{ marginBottom: '1.5rem' }}>PAP Tests</h1>
 
       <Tile style={{ marginBottom: '1.5rem' }}>
-        <form onSubmit={handleSearchSubmit} role="search" aria-label="Find a draft PAP test by patient name">
+        <form onSubmit={handleSearchSubmit} role="search" aria-label="Find a PAP test by patient name">
           <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
             <div style={{ flex: '1 1 260px' }}>
               <TextInput
@@ -358,6 +390,13 @@ export default function PapDraftsPage() {
       </Tile>
 
       <div style={{ display: 'flex', gap: '1rem', alignItems: 'flex-end', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <div style={{ minWidth: '180px' }}>
+          <Select id="papStatus" labelText="Status" value={status} onChange={handleStatusChange} disabled={isLoading}>
+            {STATUS_OPTIONS.filter((o) => canFilterByStatus(user?.role, o.value)).map((o) => (
+              <SelectItem key={o.value} value={o.value} text={o.label} />
+            ))}
+          </Select>
+        </div>
         {showRangeControls && (
           <DatePicker
             key={datePickerKey}
@@ -374,16 +413,16 @@ export default function PapDraftsPage() {
         <Button kind="tertiary" renderIcon={Renew} onClick={handleRefresh} disabled={isLoading}>
           Refresh
         </Button>
-        <BulkSignControl />
+        {canBulkSign(user?.role) && <BulkSignControl />}
       </div>
 
       {view.kind === 'search' && (
         <p style={{ marginBottom: '1rem', color: '#525252' }}>
-          Showing draft PAP tests matching <strong>{view.label}</strong>
+          Showing {status} PAP tests matching <strong>{view.label}</strong>
         </p>
       )}
 
-      {olderExists && showRangeControls && !isLoading && (
+      {olderExists && isDraftList && showRangeControls && !isLoading && (
         <ActionableNotification
           kind="info"
           title="Older drafts"
@@ -397,7 +436,7 @@ export default function PapDraftsPage() {
         />
       )}
 
-      {isLoading && <InlineLoading description="Loading draft PAP tests..." style={{ marginBottom: '1rem' }} />}
+      {isLoading && <InlineLoading description="Loading PAP tests..." style={{ marginBottom: '1rem' }} />}
 
       {error && (
         <ActionableNotification
@@ -417,7 +456,7 @@ export default function PapDraftsPage() {
         <InlineNotification
           kind="warning"
           title="Too many results"
-          subtitle={`More than ${PAP_ROW_CAP} drafts found – narrow the date range.`}
+          subtitle={`More than ${PAP_ROW_CAP} PAP tests found – narrow the date range.`}
           lowContrast
           hideCloseButton
           style={{ marginBottom: '1rem' }}
@@ -438,7 +477,7 @@ export default function PapDraftsPage() {
       {candidates.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '0.25rem', marginBottom: '1rem' }}>
           {candidates.map((p) => (
-            <Button key={p.patientId} kind="ghost" onClick={() => void loadForPatient(p)}>
+            <Button key={p.patientId} kind="ghost" onClick={() => void loadForPatient(p, status)}>
               {p.name}
             </Button>
           ))}
@@ -446,18 +485,19 @@ export default function PapDraftsPage() {
       )}
 
       {!isLoading && !error && !capped && candidates.length === 0 && rows.length === 0 && !infoMessage && (
-        <p style={{ color: '#525252' }}>No draft PAP tests in this range.</p>
+        <p style={{ color: '#525252' }}>No {status} PAP tests in this range.</p>
       )}
 
       {rows.length > 0 && (
-        <TableContainer title={`${rows.length} draft PAP test${rows.length === 1 ? '' : 's'}`}>
-          <Table size="md" aria-label="Draft PAP tests">
+        <TableContainer title={`${rows.length} ${status} PAP test${rows.length === 1 ? '' : 's'}`}>
+          <Table size="md" aria-label={`${status} PAP tests`}>
             <TableHead>
               <TableRow>
                 <TableHeader>MRN</TableHeader>
                 <TableHeader>Patient Name</TableHeader>
                 <TableHeader>Collection Date</TableHeader>
                 <TableHeader className="pap-hide-sm">Material Source</TableHeader>
+                {!isDraftList && <TableHeader>Signature</TableHeader>}
                 <TableHeader>Actions</TableHeader>
               </TableRow>
             </TableHead>
@@ -465,7 +505,7 @@ export default function PapDraftsPage() {
               {rows.map((exam) => (
                 <TableRow
                   key={exam.examinationId}
-                  onClick={() => openForEdit(exam.examinationId)}
+                  onClick={() => openRow(exam)}
                   style={{ cursor: 'pointer' }}
                 >
                   <TableCell>{exam.mrn}</TableCell>
@@ -474,18 +514,19 @@ export default function PapDraftsPage() {
                     {formatDateShort(exam.examDate.includes('T') ? exam.examDate : `${exam.examDate}T00:00:00`)}
                   </TableCell>
                   <TableCell className="pap-hide-sm">{exam.data?.fetuses?.[0]?.pap?.materialSource || '—'}</TableCell>
+                  {!isDraftList && <TableCell>{getSignedTag(exam.isSigned, exam.status)}</TableCell>}
                   <TableCell>
                     <Button
                       kind="ghost"
                       size="sm"
-                      renderIcon={Edit}
+                      renderIcon={exam.status === 'draft' ? Edit : View}
                       onClick={(e: React.MouseEvent) => {
                         e.stopPropagation();
-                        openForEdit(exam.examinationId);
+                        openRow(exam);
                       }}
-                      aria-label={`Edit PAP test ${exam.mrn}`}
+                      aria-label={`${exam.status === 'draft' ? 'Edit' : 'View'} PAP test ${exam.mrn}`}
                     >
-                      Edit
+                      {exam.status === 'draft' ? 'Edit' : 'View'}
                     </Button>
                   </TableCell>
                 </TableRow>

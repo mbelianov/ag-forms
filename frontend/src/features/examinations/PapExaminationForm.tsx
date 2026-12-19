@@ -21,6 +21,8 @@ import {
   DatePickerInput,
 } from '@carbon/react';
 import { EXAM_TYPES, getExamTypeLabel } from '../../constants/examinationTypes';
+import { useAuth } from '../../contexts/AuthContext';
+import { canEditCollectionFields, canMarkCompleted } from '../../utils/papPermissions';
 import {
   PAP_BETHESDA_INTERPRETATION,
   PAP_GENERAL_CATEGORIZATION,
@@ -86,10 +88,15 @@ export default function PapExaminationForm({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
 
+  const { user } = useAuth();
+  const role = user?.role;
   const currentStatus: PapStatus = examination?.status ?? 'draft';
   const [status, setStatus] = useState<PapStatus>(currentStatus);
-  // UI-only lock (KI-024): the status can no longer be changed once the test is completed/reviewed.
-  const statusLocked = isEdit && currentStatus !== 'draft';
+  // UI-only lock (KI-024, D10): a completed/reviewed test is read-only for everyone; revert it to Draft to change it.
+  const lockAll = isEdit && currentStatus !== 'draft';
+  // D3: the expert edits only cytology and notes of a Draft; collection fields stay read-only.
+  const lockCollection = isEdit && !canEditCollectionFields(role);
+  const offerCompleted = canMarkCompleted(role);
   const selectedPatient = patients.find((p) => p.patientId === state.patientId);
   const patientAge = useMemo(
     () => calculateAgeAtDate(selectedPatient?.birthDate ?? '', state.examDate),
@@ -119,6 +126,7 @@ export default function PapExaminationForm({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (lockAll) return;
     setSubmitError(null);
     setIsConflict(false);
     const found = validatePapForm(state, status, { isEdit });
@@ -145,7 +153,8 @@ export default function PapExaminationForm({
     field: 'clinicalDiagnosis' | 'recommendation' | 'microscopicDescription' | 'notes',
     id: string,
     label: string,
-    rows = 3
+    rows = 3,
+    locked = false
   ) => (
     <TextArea
       id={id}
@@ -157,7 +166,7 @@ export default function PapExaminationForm({
       enableCounter
       invalid={!!errors[field]}
       invalidText={errors[field]}
-      disabled={isSubmitting}
+      disabled={isSubmitting || lockAll || locked}
     />
   );
 
@@ -175,7 +184,7 @@ export default function PapExaminationForm({
       onChange={(e) => setField(field, e.target.value)}
       invalid={!!errors[field]}
       invalidText={errors[field]}
-      disabled={isSubmitting || disabled}
+      disabled={isSubmitting || lockAll || disabled}
     >
       <SelectItem value="" text="Select..." />
       {options.map((o) => (
@@ -278,11 +287,11 @@ export default function PapExaminationForm({
               placeholder="dd/mm/yyyy"
               invalid={!!errors.examDate}
               invalidText={errors.examDate}
-              disabled={isSubmitting}
+              disabled={isSubmitting || lockAll || lockCollection}
             />
           </DatePicker>
 
-          {statusLocked ? (
+          {lockAll ? (
             <TextInput id="status" labelText="Status" value={STATUS_LABELS[currentStatus]} readOnly disabled />
           ) : (
             <Select
@@ -293,7 +302,7 @@ export default function PapExaminationForm({
               disabled={isSubmitting}
             >
               <SelectItem value="draft" text={STATUS_LABELS.draft} />
-              <SelectItem value="completed" text={STATUS_LABELS.completed} />
+              {offerCompleted && <SelectItem value="completed" text={STATUS_LABELS.completed} />}
             </Select>
           )}
 
@@ -310,8 +319,8 @@ export default function PapExaminationForm({
         <div>
           <h4 style={styleSectionTitle}>Specimen Collection</h4>
           <Stack gap={3}>
-            {optionSelect('materialSource', 'materialSource', 'Material Source', PAP_MATERIAL_SOURCE)}
-            {textArea('clinicalDiagnosis', 'clinicalDiagnosis', 'Clinical Diagnosis & Symptoms')}
+            {optionSelect('materialSource', 'materialSource', 'Material Source', PAP_MATERIAL_SOURCE, lockCollection)}
+            {textArea('clinicalDiagnosis', 'clinicalDiagnosis', 'Clinical Diagnosis & Symptoms', 3, lockCollection)}
             {textArea('notes', 'notes', 'Notes')}
           </Stack>
         </div>
@@ -346,7 +355,7 @@ export default function PapExaminationForm({
           <Button kind="secondary" onClick={onCancel} disabled={isSubmitting}>
             Cancel
           </Button>
-          <Button type="submit" disabled={isSubmitting || Object.keys(errors).length > 0}>
+          <Button type="submit" disabled={isSubmitting || lockAll || Object.keys(errors).length > 0}>
             {isSubmitting ? 'Saving…' : isEdit ? 'Save Changes' : 'Create Examination'}
           </Button>
         </ButtonSet>

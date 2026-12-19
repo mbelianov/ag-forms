@@ -12,6 +12,7 @@ declare const jest: any;
 // ── Mock setup ─────────────────────────────────────────────────────────────────
 
 const mockSetTags = jest.fn();
+const mockGetTags = jest.fn();
 const mockUpload = jest.fn();
 const mockDownload = jest.fn();
 const mockGetProperties = jest.fn();
@@ -49,13 +50,16 @@ import {
     papPdfExists,
     deletePapPdfIfExists,
     buildBlobName,
-    _setBlobServiceClientForTest
+    _setBlobServiceClientForTest,
+    _setTagRetryDelaysForTest
 } from '../../shared/storage/papBlobService';
 
 // Reset singleton before each test so the mock is used
 beforeEach(() => {
     jest.clearAllMocks();
     _setBlobServiceClientForTest(null);
+    _setTagRetryDelaysForTest([0, 0]);
+    mockGetTags.mockResolvedValue({ tags: { state: 'committed' } });
 
     mockGetContainerClient.mockReturnValue({
         createIfNotExists: mockCreateIfNotExists,
@@ -65,6 +69,7 @@ beforeEach(() => {
     mockGetBlockBlobClient.mockReturnValue({
         upload: mockUpload,
         setTags: mockSetTags,
+        getTags: mockGetTags,
         download: mockDownload,
         getProperties: mockGetProperties,
         delete: mockDelete
@@ -120,9 +125,25 @@ describe('commitPapPdf', () => {
         expect(mockSetTags).toHaveBeenCalledWith({ state: 'committed' });
     });
 
-    test('propagates errors (e.g. blob deleted before commit)', async () => {
+    test('retries a transient failure and succeeds', async () => {
+        mockSetTags
+            .mockRejectedValueOnce(new Error('Timeout'))
+            .mockRejectedValueOnce(new Error('Timeout'))
+            .mockResolvedValueOnce(undefined);
+        await expect(commitPapPdf('pap/exam-1/abc.pdf')).resolves.toBeUndefined();
+        expect(mockSetTags).toHaveBeenCalledTimes(3);
+    });
+
+    test('throws the last error after 3 failed attempts', async () => {
         mockSetTags.mockRejectedValue(new Error('StorageError'));
-        await expect(commitPapPdf('pap/exam-1/gone.pdf')).rejects.toThrow('StorageError');
+        await expect(commitPapPdf('pap/exam-1/abc.pdf')).rejects.toThrow('StorageError');
+        expect(mockSetTags).toHaveBeenCalledTimes(3);
+    });
+
+    test('does not retry when the blob is missing (404)', async () => {
+        mockSetTags.mockRejectedValue(makeBlobNotFoundError());
+        await expect(commitPapPdf('pap/exam-1/gone.pdf')).rejects.toThrow('BlobNotFound');
+        expect(mockSetTags).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -166,6 +187,63 @@ describe('readPapPdf', () => {
         const result = await readPapPdf('pap/exam-1/multi.pdf');
         expect(result.missing).toBe(false);
         expect((result as any).buffer).toEqual(Buffer.concat([chunk1, chunk2]));
+    });
+
+    describe('heal-on-read', () => {
+        function mockSuccessfulDownload() {
+            mockDownload.mockResolvedValue({
+                contentType: 'application/pdf',
+                readableStreamBody: makeAsyncReadStream([Buffer.from('%PDF')])
+            });
+        }
+
+        test('re-tags a blob that is still pending as committed', async () => {
+            mockSuccessfulDownload();
+            mockGetTags.mockResolvedValue({ tags: { state: 'pending' } });
+            mockSetTags.mockResolvedValue(undefined);
+
+            const result = await readPapPdf('pap/exam-1/abc.pdf');
+
+            expect(result.missing).toBe(false);
+            expect(mockSetTags).toHaveBeenCalledWith({ state: 'committed' });
+        });
+
+        test('re-tags a blob that has no state tag', async () => {
+            mockSuccessfulDownload();
+            mockGetTags.mockResolvedValue({ tags: {} });
+            mockSetTags.mockResolvedValue(undefined);
+
+            await readPapPdf('pap/exam-1/abc.pdf');
+
+            expect(mockSetTags).toHaveBeenCalledWith({ state: 'committed' });
+        });
+
+        test('does not write tags when the blob is already committed', async () => {
+            mockSuccessfulDownload();
+            mockGetTags.mockResolvedValue({ tags: { state: 'committed' } });
+
+            await readPapPdf('pap/exam-1/abc.pdf');
+
+            expect(mockSetTags).not.toHaveBeenCalled();
+        });
+
+        test('still returns the PDF when reading or setting tags fails', async () => {
+            mockSuccessfulDownload();
+            mockGetTags.mockRejectedValue(new Error('TagsUnavailable'));
+
+            const result = await readPapPdf('pap/exam-1/abc.pdf');
+
+            expect(result.missing).toBe(false);
+            expect((result as any).buffer).toEqual(Buffer.from('%PDF'));
+        });
+
+        test('does not touch tags for a missing blob', async () => {
+            mockDownload.mockRejectedValue(makeBlobNotFoundError());
+
+            await readPapPdf('pap/exam-1/gone.pdf');
+
+            expect(mockGetTags).not.toHaveBeenCalled();
+        });
     });
 });
 

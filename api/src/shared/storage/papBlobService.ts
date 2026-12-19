@@ -8,7 +8,10 @@
  * - Retention is the lifecycle policy's job (T0); no app-side retention setting.
  * - Missing-blob state is a valid runtime state (HTTP 410 semantics in T6).
  * - `upload` tags the blob `state=pending`; `commit` upgrades to `state=committed`.
- *   The lifecycle policy deletes orphan `pending` blobs after 1 day (see T0).
+ *   The lifecycle policy deletes orphan `pending` blobs after 14 days (see T0).
+ * - `commit` retries transient tag failures (2 retries with backoff, 3 attempts in total).
+ * - `readPapPdf` heals a referenced blob that is still `pending` (e.g. after a failed
+ *   commit) by re-tagging it `committed`, so a signed PDF is never left for the orphan rule.
  */
 
 import { BlobServiceClient, StorageSharedKeyCredential } from '@azure/storage-blob';
@@ -18,6 +21,15 @@ import { v4 as uuidv4 } from 'uuid';
 
 export const PAP_BLOB_CONTAINER = 'pap-pdfs';
 const PAP_BLOB_PREFIX = 'pap';
+
+/** Delays between attempts when setting a tag fails (3 attempts in total). */
+const DEFAULT_TAG_RETRY_DELAYS_MS = [200, 800];
+let tagRetryDelaysMs: number[] = DEFAULT_TAG_RETRY_DELAYS_MS;
+
+/** For testing: override the retry delays (e.g. `[0, 0]`); `null` restores the defaults. */
+export function _setTagRetryDelaysForTest(delays: number[] | null): void {
+    tagRetryDelaysMs = delays ?? DEFAULT_TAG_RETRY_DELAYS_MS;
+}
 
 // ── Client ─────────────────────────────────────────────────────────────────────
 
@@ -79,6 +91,24 @@ function isBlobNotFound(err: unknown): boolean {
     );
 }
 
+/**
+ * Set `state=committed` with bounded retries. A missing blob (404) is permanent and not retried.
+ * Throws the last error when all attempts fail.
+ */
+async function setCommittedWithRetry(blobName: string): Promise<void> {
+    const client = getBlobServiceClient().getContainerClient(PAP_BLOB_CONTAINER);
+    const blockBlob = client.getBlockBlobClient(blobName);
+    for (let attempt = 0; ; attempt++) {
+        try {
+            await blockBlob.setTags({ state: 'committed' });
+            return;
+        } catch (err) {
+            if (isBlobNotFound(err) || attempt >= tagRetryDelaysMs.length) throw err;
+            await new Promise(resolve => setTimeout(resolve, tagRetryDelaysMs[attempt]));
+        }
+    }
+}
+
 async function ensureContainer(): Promise<void> {
     const client = getBlobServiceClient();
     const container = client.getContainerClient(PAP_BLOB_CONTAINER);
@@ -113,18 +143,35 @@ export async function uploadPapPdf(
 /**
  * Promote a blob from `state=pending` to `state=committed`.
  * Call after the Table Storage sign fields are written successfully (T6).
+ * Transient failures are retried (2 retries with backoff); the error is thrown if all attempts fail.
  * Missing blob → thrown error (should never happen in the normal flow).
  * @param blobName - as returned by uploadPapPdf
  */
 export async function commitPapPdf(blobName: string): Promise<void> {
-    const client = getBlobServiceClient().getContainerClient(PAP_BLOB_CONTAINER);
-    const blockBlob = client.getBlockBlobClient(blobName);
-    await blockBlob.setTags({ state: 'committed' });
+    await setCommittedWithRetry(blobName);
+}
+
+/**
+ * Best-effort heal: if a blob that an examination references is not tagged `committed`,
+ * re-tag it. Never throws — the read that triggered it must not fail because of a tag error.
+ */
+async function healPapPdfTag(blobName: string): Promise<void> {
+    try {
+        const client = getBlobServiceClient().getContainerClient(PAP_BLOB_CONTAINER);
+        const { tags } = await client.getBlockBlobClient(blobName).getTags();
+        if (tags?.state !== 'committed') {
+            await setCommittedWithRetry(blobName);
+        }
+    } catch {
+        /* non-fatal — a later read or the orphan window gives another chance */
+    }
 }
 
 /**
  * Read a PDF blob into memory.
  * Returns `{ missing: true }` on 404 — callers emit HTTP 410 and self-heal.
+ * A successfully read blob that is not tagged `committed` is re-tagged (best-effort), so it
+ * escapes the orphan lifecycle rule.
  * @param blobName - as stored on the Examination entity
  */
 export async function readPapPdf(blobName: string): Promise<BlobReadResult> {
@@ -136,6 +183,7 @@ export async function readPapPdf(blobName: string): Promise<BlobReadResult> {
         for await (const chunk of (download.readableStreamBody as AsyncIterable<any>)) {
             chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
         }
+        await healPapPdfTag(blobName);
         return {
             missing: false,
             buffer: Buffer.concat(chunks),
@@ -180,6 +228,16 @@ export async function deletePapPdfIfExists(blobName: string | undefined): Promis
         if (isBlobNotFound(err)) return false;
         throw err;
     }
+}
+
+/**
+ * Re-tag a blob `state=pending` so the orphan lifecycle rule (14 days) removes it.
+ * Used when a revoked PDF could not be deleted directly (CR-2 revert).
+ * @param blobName - as stored on the Examination entity
+ */
+export async function markPapPdfPending(blobName: string): Promise<void> {
+    const client = getBlobServiceClient().getContainerClient(PAP_BLOB_CONTAINER);
+    await client.getBlockBlobClient(blobName).setTags({ state: 'pending' });
 }
 
 // Made with Bob

@@ -86,8 +86,8 @@ export async function register(request: HttpRequest, context: InvocationContext)
             }
 
             // For non-first users an explicit valid role is mandatory.
-            if (!role || !['admin', 'doctor', 'viewer'].includes(role)) {
-                return errorResponse('Role must be one of: admin, doctor, viewer', 400);
+            if (!role || !['admin', 'doctor', 'viewer', 'pap_expert'].includes(role)) {
+                return errorResponse('Role must be one of: admin, doctor, viewer, pap_expert', 400);
             }
         }
 
@@ -125,7 +125,7 @@ export async function register(request: HttpRequest, context: InvocationContext)
             passwordHash,
             fullName,
             email,
-            role: (isFirstUser ? 'admin' : role) as 'admin' | 'doctor' | 'viewer', // First user is always admin
+            role: (isFirstUser ? 'admin' : role) as 'admin' | 'doctor' | 'viewer' | 'pap_expert', // First user is always admin
             isActive: true,
             isDeleted: false,
             failedLoginAttempts: 0,

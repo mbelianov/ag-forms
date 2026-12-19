@@ -6,7 +6,7 @@ export interface UserRecord {
   username: string;
   fullName: string;
   email: string;
-  role: 'admin' | 'doctor' | 'viewer';
+  role: 'admin' | 'doctor' | 'viewer' | 'pap_expert';
   isActive: boolean;
   createdAt: string;
   updatedAt?: string;
@@ -17,12 +17,12 @@ export interface CreateUserRequest {
   fullName: string;
   email: string;
   password: string;
-  role: 'admin' | 'doctor' | 'viewer';
+  role: 'admin' | 'doctor' | 'viewer' | 'pap_expert';
 }
 
 export interface UpdateUserRequest {
   fullName?: string;
-  role?: 'admin' | 'doctor' | 'viewer';
+  role?: 'admin' | 'doctor' | 'viewer' | 'pap_expert';
   isActive?: boolean;
 }
 

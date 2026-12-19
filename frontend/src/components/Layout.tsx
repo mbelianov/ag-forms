@@ -18,6 +18,7 @@ import {
 import { UserAvatar, Logout } from '@carbon/icons-react';
 import { useAuth } from '../contexts/AuthContext';
 import OfflineBanner from './OfflineBanner';
+import { canEmail, canSeePapTests, homeRouteFor, isPapExpert } from '../utils/papPermissions';
 
 interface LayoutProps {
   children: ReactNode;
@@ -73,13 +74,20 @@ export default function Layout({ children }: LayoutProps) {
 
   const navItems: Array<{ href: string; label: string }> = [];
   if (isAuthenticated && user) {
-    navItems.push(
-      { href: '/dashboard', label: 'Dashboard' },
-      { href: '/patients', label: 'Patients' },
-      { href: '/examinations', label: 'Exams' }
-    );
-    if (user.role === 'doctor' || user.role === 'admin') {
-      navItems.push({ href: '/examinations/pap-drafts', label: 'PAP Drafts' });
+    if (isPapExpert(user.role)) {
+      navItems.push(
+        { href: '/examinations/pap-drafts', label: 'PAP Tests' },
+        { href: '/patients', label: 'Patients' }
+      );
+    } else {
+      navItems.push(
+        { href: '/dashboard', label: 'Dashboard' },
+        { href: '/patients', label: 'Patients' },
+        { href: '/examinations', label: 'Exams' }
+      );
+      if (canSeePapTests(user.role)) {
+        navItems.push({ href: '/examinations/pap-drafts', label: 'PAP Tests' });
+      }
     }
     if (user.role === 'admin') {
       navItems.push({ href: '/users', label: 'Users' }, { href: '/audit-logs', label: 'Audit Logs' });
@@ -97,17 +105,26 @@ export default function Layout({ children }: LayoutProps) {
             onClick={() => setSideNavOpen((prev) => !prev)}
           />
         )}
-        <HeaderName href="/" prefix="">
+        <HeaderName href={user ? homeRouteFor(user.role) : '/'} prefix="">
           AG Forms
         </HeaderName>
         
         {isAuthenticated && user && (
           <HeaderNavigation aria-label="Main Navigation">
-            <HeaderMenuItem href="/dashboard">Dashboard</HeaderMenuItem>
-            <HeaderMenuItem href="/patients">Patients</HeaderMenuItem>
-            <HeaderMenuItem href="/examinations">Exams</HeaderMenuItem>
-            {(user.role === 'doctor' || user.role === 'admin') && (
-              <HeaderMenuItem href="/examinations/pap-drafts">PAP Drafts</HeaderMenuItem>
+            {isPapExpert(user.role) ? (
+              <>
+                <HeaderMenuItem href="/examinations/pap-drafts">PAP Tests</HeaderMenuItem>
+                <HeaderMenuItem href="/patients">Patients</HeaderMenuItem>
+              </>
+            ) : (
+              <>
+                <HeaderMenuItem href="/dashboard">Dashboard</HeaderMenuItem>
+                <HeaderMenuItem href="/patients">Patients</HeaderMenuItem>
+                <HeaderMenuItem href="/examinations">Exams</HeaderMenuItem>
+                {canSeePapTests(user.role) && (
+                  <HeaderMenuItem href="/examinations/pap-drafts">PAP Tests</HeaderMenuItem>
+                )}
+              </>
             )}
             {/* TASK-011: Admin-only Users link */}
             {user.role === 'admin' && (
@@ -159,7 +176,7 @@ export default function Layout({ children }: LayoutProps) {
                         </div>
                       )}
                     </div>
-                    {(user.role === 'doctor' || user.role === 'admin') && (
+                    {canEmail(user.role) && (
                       <button
                         style={{
                           display: 'block',

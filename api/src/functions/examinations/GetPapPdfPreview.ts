@@ -24,7 +24,7 @@ export async function getPapPdfPreview(request: HttpRequest, context: Invocation
     try {
         const user = requireAuth(request);
         if (!user) return unauthorizedResponse();
-        if (!requireRole(user, ['doctor', 'admin', 'viewer'])) return errorResponse('Forbidden', 403);
+        if (!requireRole(user, ['doctor', 'admin', 'viewer', 'pap_expert'])) return errorResponse('Forbidden', 403);
 
         const examinationId = request.params.id;
         if (!examinationId) return errorResponse('Examination ID is required', 400);

@@ -8,7 +8,7 @@ vi.mock('../contexts/AuthContext', () => authMock);
 
 import ProtectedRoute from './ProtectedRoute';
 
-function renderRoute(role: 'admin' | 'doctor' | 'viewer' | null) {
+function renderRoute(role: 'admin' | 'doctor' | 'viewer' | 'pap_expert' | null) {
   authMock.useAuth.mockReturnValue({
     isAuthenticated: role !== null,
     isLoading: false,
@@ -26,6 +26,7 @@ function renderRoute(role: 'admin' | 'doctor' | 'viewer' | null) {
           }
         />
         <Route path="/dashboard" element={<div>Dashboard</div>} />
+        <Route path="/examinations/pap-drafts" element={<div>PAP Tests</div>} />
         <Route path="/login" element={<div>Login</div>} />
       </Routes>
     </MemoryRouter>
@@ -45,6 +46,12 @@ describe('ProtectedRoute allowedRoles', () => {
     renderRoute('viewer');
     expect(screen.queryByText('Email settings content')).toBeNull();
     expect(screen.getByText('Dashboard')).toBeTruthy();
+  });
+
+  it('redirects the PAP expert to the PAP Tests list instead of the dashboard', () => {
+    renderRoute('pap_expert');
+    expect(screen.queryByText('Email settings content')).toBeNull();
+    expect(screen.getByText('PAP Tests')).toBeTruthy();
   });
 
   it('redirects an unauthenticated user to login', () => {

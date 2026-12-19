@@ -253,9 +253,9 @@ Cookie: session_token=<signed-token>
 Content-Type: application/json
 
 {
-  "current_password": "OldP@ss123",
-  "new_password": "NewP@ss456",
-  "confirm_password": "NewP@ss456"
+  "current_password": "<current-password>",
+  "new_password": "<new-password>",
+  "confirm_password": "<new-password>"
 }
 ```
 
@@ -875,18 +875,20 @@ Raw SMTP responses, host names and credentials are never returned to the client.
 
 A PAP (Bethesda cytology) test is a regular examination with `examination_type: "pap_test"`, exactly one fetus entry and the cytology data under `fetuses[0].pap`. It uses the same create/read/update/list endpoints as any examination (ETag in the request body, soft delete). Deleting a `pap_test` examination is **admin-only**. The following fields are **server-controlled** and are never taken from a client request: `isSigned`, `signedBy`, `signedByName`, `signedAt`, `signatureProvider`, `pdfBlobName`, `pdfSha256`. `pdfBlobName` is never returned to clients.
 
-The PDF is rendered on the server from the stored data at signing time. Only `completed` examinations can be signed. Signing is **not** a status: `status` stays `draft | completed | reviewed` and signing is tracked by `isSigned`. There is currently no read-only locking: a completed or signed examination can still be edited through `PUT /examinations/:id`, and such an edit does not change an already stored PDF.
+The PDF is rendered on the server from the stored data at signing time. Only `completed` examinations can be signed. Signing is **not** a status: `status` stays `draft | completed | reviewed` and signing is tracked by `isSigned`. The server does not lock completed or signed examinations: they can still be edited through `PUT /examinations/:id` (the web UI makes them read-only), and such an edit does not change an already stored PDF. The lab-specialist role `pap_expert` may call `PUT`, sign, download and preview, but not create, delete, recreate or email.
+
+**Revert to draft.** `PUT /examinations/:id` with `status: "draft"` on a `pap_test` whose stored status is `completed` or `reviewed` additionally: sets `isSigned` to `false`, clears `signedBy`, `signedByName`, `signedAt`, `signatureProvider`, the signature envelope, `pdfBlobName` and `pdfSha256`, and deletes the stored PDF blob (a failed delete does not fail the request; the blob is tagged `state=pending` for the lifecycle rule (14 days) and the failure is audited). Audit: `PAP_REVERTED_TO_DRAFT` (identifiers only). The response is the normal update response.
 
 #### POST /examinations/:id/sign
 
-Signs a `completed`, unsigned `pap_test` examination: renders the PDF on the server, signs it through the configured QES provider, stores it in blob storage and sets the signer fields on the examination. Roles: `doctor`, `admin`. No request body.
+Signs a `completed`, unsigned `pap_test` examination: renders the PDF on the server, signs it through the configured QES provider, stores it in blob storage and sets the signer fields on the examination. Roles: `doctor`, `admin`, `pap_expert`. No request body.
 
 **Response (200 OK):** `data` = `{ message, isSigned: true, signedBy, signedByName, signedAt, signatureProvider, pdfSha256, examinationId }`. The call is **idempotent**: signing an already signed examination returns the stored sign fields with `message: "Examination already signed"` and does not sign again.
 
 | Status | Meaning |
 |---|---|
 | 400 | Not a `pap_test` examination, or status is not `completed` |
-| 401 / 403 | Not authenticated / role is not `doctor` or `admin` |
+| 401 / 403 | Not authenticated / role is not `doctor`, `admin` or `pap_expert` |
 | 404 | Examination not found |
 | 409 | The examination was signed concurrently (optimistic-concurrency conflict); reload it |
 | 410 | Examination is deleted |
@@ -898,7 +900,7 @@ Signs a `completed`, unsigned `pap_test` examination: renders the PDF on the ser
 
 #### GET /examinations/:id/pdf
 
-Downloads the stored signed PDF. Roles: `doctor`, `admin`, `viewer`.
+Downloads the stored signed PDF. Roles: `doctor`, `admin`, `viewer`, `pap_expert`.
 
 **Response (200 OK):** binary body, **not** the JSON envelope. Headers: `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="{mrn}_{examDate}.pdf"`, `Content-Length`, plus the CORS headers.
 
@@ -912,7 +914,7 @@ Downloads the stored signed PDF. Roles: `doctor`, `admin`, `viewer`.
 
 #### GET /examinations/:id/pdf-preview
 
-Renders a **preliminary, unsigned** PDF of a `pap_test` on demand, from the stored examination data, with the same `pdfmake` renderer as the signed PDF. The page carries an "UNSIGNED" watermark and the status line reads "UNSIGNED"; the signature block shows "Not signed". Roles: `doctor`, `admin`, `viewer`. Nothing is stored, signed or cached; no blob is written and the examination is not modified.
+Renders a **preliminary, unsigned** PDF of a `pap_test` on demand, from the stored examination data, with the same `pdfmake` renderer as the signed PDF. The page carries an "UNSIGNED" watermark and the status line reads "UNSIGNED"; the signature block shows "Not signed". Roles: `doctor`, `admin`, `viewer`, `pap_expert`. Nothing is stored, signed or cached; no blob is written and the examination is not modified.
 
 **Response (200 OK):** binary body, **not** the JSON envelope. Headers: `Content-Type: application/pdf`, `Content-Disposition: attachment; filename="{mrn}_{examDate}_UNSIGNED.pdf"`, `Content-Length`, plus the CORS headers.
 

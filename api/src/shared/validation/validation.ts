@@ -57,10 +57,10 @@ const emailField = Joi.string()
     });
 
 const roleField = Joi.string()
-    .valid('admin', 'doctor', 'viewer')
+    .valid('admin', 'doctor', 'viewer', 'pap_expert')
     .required()
     .messages({
-        'any.only': 'Role must be one of: admin, doctor, viewer',
+        'any.only': 'Role must be one of: admin, doctor, viewer, pap_expert',
         'any.required': 'Role is required'
     });
 
@@ -90,11 +90,11 @@ const registerSchema = Joi.object({
     fullName: fullNameField,
     email:    emailField,
     role: Joi.string()
-        .valid('admin', 'doctor', 'viewer')
+        .valid('admin', 'doctor', 'viewer', 'pap_expert')
         .optional()
         .allow('')
         .messages({
-            'any.only': 'Role must be one of: admin, doctor, viewer'
+            'any.only': 'Role must be one of: admin, doctor, viewer, pap_expert'
         })
 });
 

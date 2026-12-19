@@ -20,6 +20,7 @@ import { Add } from '@carbon/icons-react';
 import { patientService } from '../../services/patientService';
 import PageLoader from '../../components/PageLoader';
 import { useAuth } from '../../contexts/AuthContext';
+import { canManagePatients } from '../../utils/papPermissions';
 import { calculateAgeAtDate } from '../../utils/calculations';
 import { formatDateShort } from '../../utils/formatters';
 import type { Patient } from '../../types';
@@ -35,7 +36,7 @@ export default function PatientsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
-  const canCreate = user?.role !== 'viewer';
+  const canCreate = canManagePatients(user?.role);
 
   // Task 5: URL-derived state
   const [patients, setPatients] = useState<Patient[]>([]);

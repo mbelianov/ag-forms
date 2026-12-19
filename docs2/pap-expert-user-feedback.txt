@@ -1,0 +1,3 @@
+- increase default period of doctor viewing completedt pap-tests in pap test view from 7 days to 1 month
+- remove Reviewed status from the dropdown list in the pap test view for the pap-expert role. he does not need that status
+- create sign button in PAP Test details view for both pap expert and doctor

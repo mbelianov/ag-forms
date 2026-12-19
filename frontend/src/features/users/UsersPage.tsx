@@ -35,8 +35,9 @@ const headers = [
 ];
 
 function roleBadge(role: string) {
-  const kindMap: Record<string, 'red' | 'blue' | 'gray'> = { admin: 'red', doctor: 'blue', viewer: 'gray' };
-  return <Tag type={kindMap[role] ?? 'gray'}>{role}</Tag>;
+  const kindMap: Record<string, 'red' | 'blue' | 'gray' | 'purple'> = { admin: 'red', doctor: 'blue', viewer: 'gray', pap_expert: 'purple' };
+  const labelMap: Record<string, string> = { pap_expert: 'PAP Expert' };
+  return <Tag type={kindMap[role] ?? 'gray'}>{labelMap[role] ?? role}</Tag>;
 }
 
 export default function UsersPage() {

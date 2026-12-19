@@ -106,8 +106,8 @@ describe('date helpers', () => {
     expect(shiftDate('2026-12-31', 1)).toBe('2027-01-01');
   });
 
-  it('default range is the last 7 days including today', () => {
-    expect(defaultRange('2026-11-28')).toEqual({ from: '2026-11-22', to: '2026-11-28' });
+  it('default range is the last 30 days including today', () => {
+    expect(defaultRange('2026-11-28')).toEqual({ from: '2026-10-30', to: '2026-11-28' });
   });
 
   it('hint range is [from-90d, from-1d] so the boundary day stays in the list', () => {

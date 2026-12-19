@@ -4,7 +4,7 @@
 **Version:** 1.0  
 **Date:** June 15, 2026  
 **Based on:** Documentation v2.0  
-**Total Test Cases:** 213
+**Total Test Cases:** 219
 
 ---
 
@@ -19,7 +19,7 @@
 7. [Email Report Delivery (25 Cases)](#6-email-report-delivery-25-cases)
 8. [Security & Authorization (20 Cases)](#7-security--authorization-20-cases)
 9. [Edge Cases & Error Scenarios (20 Cases)](#8-edge-cases--error-scenarios-20-cases)
-10. [PAP Test (Cytology) (19 Cases)](#9-pap-test-cytology-19-cases)
+10. [PAP Test (Cytology) (25 Cases)](#9-pap-test-cytology-25-cases)
 11. [Test Execution Guidelines](#test-execution-guidelines)
 
 ---
@@ -36,8 +36,8 @@
 | Email Report Delivery | 25 | P1 |
 | Security & Authorization | 20 | P0 |
 | Edge Cases & Error Scenarios | 20 | P2 |
-| PAP Test (Cytology) | 19 | P0 |
-| **TOTAL** | **210** | - |
+| PAP Test (Cytology) | 25 | P0 |
+| **TOTAL** | **219** | - |
 
 ### Test Coverage by Role
 
@@ -2155,7 +2155,7 @@ Doctors send the PDF report from their **own** mailbox (Gmail, Yahoo or a Generi
 
 ---
 
-## 9. PAP TEST (CYTOLOGY) (19 Cases)
+## 9. PAP TEST (CYTOLOGY) (25 Cases)
 
 **TC-PAP-001: Create Draft With Minimal Data**
 - **Steps:**
@@ -2346,6 +2346,77 @@ Doctors send the PDF report from their **own** mailbox (Gmail, Yahoo or a Generi
   - Closing or cancelling the dialog signs nothing
 - **Priority:** P0
 - **Role:** Doctor
+
+**TC-PAP-020: Lab Specialist Login and Navigation**
+- **Steps:**
+  1. Sign in as a user with the role `pap_expert`
+  2. Open the navigation menu and try to open `/examinations/new` and `/users` directly
+- **Expected Result:**
+  - The user lands on the Draft PAP tests list, which is the home page for this role
+  - The menu shows only the PAP-relevant entries; routes the role may not use redirect to the PAP list
+  - The patient page shows only PAP tests and has no create, edit or delete patient actions
+- **Priority:** P0
+- **Role:** PAP Expert
+
+**TC-PAP-021: Doctor Cannot Mark a PAP Test as Completed**
+- **Steps:**
+  1. Sign in as a doctor and open a draft PAP test for editing
+  2. Open the status dropdown
+- **Expected Result:**
+  - The "Completed" option is not offered, and the collection date, material source and clinical diagnosis are read-only
+  - Signed in as `pap_expert` or `admin`, the "Completed" option is available
+- **Priority:** P0
+- **Role:** Doctor / PAP Expert / Admin
+
+**TC-PAP-022: Completed and Reviewed Tests Are Read-Only**
+- **Steps:**
+  1. Open a `completed` test as the expert, a doctor and an admin
+  2. Open a `reviewed` test as an admin
+- **Expected Result:**
+  - Every field and Save are disabled for all roles, including admin
+  - The edit action is hidden on the details page for completed and reviewed tests
+- **Priority:** P1
+- **Role:** PAP Expert / Doctor / Admin
+
+**TC-PAP-023: Revert to Draft**
+- **Steps:**
+  1. Open a signed, `completed` test as the expert and press "Revert to Draft"
+  2. Read the confirmation dialog and confirm with "Revert"
+  3. Repeat with a `reviewed` test as a doctor and as an admin
+- **Expected Result:**
+  - The dialog warns that the signature is invalidated and the PDF is deleted; there is no reason field
+  - The test becomes `draft`, is unsigned, has no signer data and no PDF, and appears in the Draft PAP list; it can be edited and signed again
+  - A `reviewed` test can be reverted by the admin only, and its dialog also warns that it may already have been emailed
+  - A `PAP_REVERTED_TO_DRAFT` audit entry exists with identifiers only
+  - If another user changed the test meanwhile, the reload message is shown and nothing is reverted
+- **Priority:** P0
+- **Role:** PAP Expert / Doctor / Admin
+
+**TC-PAP-024: Draft List Status Filter**
+- **Steps:**
+  1. Open the Draft PAP list as the expert and as a doctor
+  2. Open the status dropdown and switch between the offered statuses
+- **Expected Result:**
+  - The default is "Draft" for the expert and "Completed" for the doctor
+  - The expert is offered Draft and Completed only; the doctor and the admin are offered Draft, Completed and Reviewed
+  - The default date range is the last 30 days
+  - The list shows the chosen status and a Signature column; "Sign completed" is offered only to roles that may sign
+- **Priority:** P1
+- **Role:** PAP Expert / Doctor
+
+**TC-PAP-025: Sign a Single Completed Test From the Details View**
+- **Steps:**
+  1. Open the details view of a completed, unsigned PAP test as the expert, the doctor and the admin
+  2. Press "Sign"
+  3. Open a draft, a reviewed and an already signed test
+- **Expected Result:**
+  - "Sign" is offered for the completed, unsigned test; while signing, "Signing…" is shown
+  - After success the test shows as signed and Print, Email (doctor/admin) and Mark as reviewed (doctor/admin) appear; the PDF is stored in `pap-pdfs`
+  - A failure shows an error and the test stays unsigned
+  - "Sign" is not offered for draft, reviewed or already signed tests, nor to a viewer
+- **Priority:** P0
+- **Role:** PAP Expert / Doctor / Admin
+
 
 ---
 

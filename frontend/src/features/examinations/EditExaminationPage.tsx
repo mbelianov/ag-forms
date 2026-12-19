@@ -9,12 +9,18 @@ import { patientService } from '../../services/patientService';
 import PageLoader from '../../components/PageLoader';
 import ErrorMessage from '../../components/ErrorMessage';
 import { useAutoNotification } from '../../utils/useAutoNotification';
+import { useAuth } from '../../contexts/AuthContext';
+import { homeRouteFor, isPapExpert } from '../../utils/papPermissions';
 import type { Examination, UpdateExaminationRequest, Patient } from '../../types';
 
 export default function EditExaminationPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
+  const isExpert = isPapExpert(user?.role);
+  // The expert has no "Exams" list; the shared PAP Tests list takes its place.
+  const listRoute = isExpert ? '/examinations/pap-drafts' : '/examinations';
   // Set by the PAP drafts list; only an app-internal path is honoured (no open redirect).
   const requestedReturn = (location.state as { returnTo?: unknown } | null)?.returnTo;
   const returnTo =
@@ -89,7 +95,7 @@ export default function EditExaminationPage() {
   };
 
   const handleBack = () => {
-    navigate('/examinations');
+    navigate(listRoute);
   };
 
   if (isLoading) {
@@ -118,8 +124,8 @@ export default function EditExaminationPage() {
   return (
     <div style={{ padding: '2rem', maxWidth: '1200px', margin: '0 auto' }}>
       <Breadcrumb noTrailingSlash style={{ marginBottom: '1rem' }}>
-        <BreadcrumbItem href="/dashboard">Home</BreadcrumbItem>
-        <BreadcrumbItem href="/examinations">Examinations</BreadcrumbItem>
+        <BreadcrumbItem href={homeRouteFor(user?.role)}>Home</BreadcrumbItem>
+        <BreadcrumbItem href={listRoute}>{isExpert ? 'PAP Tests' : 'Examinations'}</BreadcrumbItem>
         <BreadcrumbItem href={`/examinations/${id}`}>
           {examination.patientName}
         </BreadcrumbItem>

@@ -25,7 +25,7 @@ export async function signExamination(request: HttpRequest, context: InvocationC
     try {
         const user = requireAuth(request);
         if (!user) return unauthorizedResponse();
-        if (!requireRole(user, ['doctor', 'admin'])) return errorResponse('Forbidden', 403);
+        if (!requireRole(user, ['doctor', 'admin', 'pap_expert'])) return errorResponse('Forbidden', 403);
 
         const examinationId = request.params.id;
         if (!examinationId) return errorResponse('Examination ID is required', 400);

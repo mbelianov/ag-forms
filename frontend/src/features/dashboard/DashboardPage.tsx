@@ -165,7 +165,7 @@ export default function DashboardPage() {
               </Button>
               {(user?.role === 'doctor' || user?.role === 'admin') && (
                 <Button kind="secondary" renderIcon={ArrowRight} onClick={() => navigate('/examinations/pap-drafts')} aria-label="View draft PAP tests">
-                  Draft PAP Tests
+                  PAP Tests
                 </Button>
               )}
             </div>

@@ -323,6 +323,27 @@ class ExaminationService {
   }
 
   /**
+   * Revert a completed/reviewed PAP test to draft (CR-2, D13). A regular update with status 'draft':
+   * the server deletes the PDF and clears the signature as a side effect (ETag in the body).
+   */
+  async revertPapToDraft(exam: Examination): Promise<Examination> {
+    if (!exam.etag) throw new Error('Examination version is unknown. Please reload.');
+    return this.updateExamination(
+      exam.examinationId,
+      {
+        examDate: exam.examDate,
+        status: 'draft',
+        examinationType: 'pap_test',
+        notes: exam.notes,
+        data: exam.data,
+        patientAgeAtExam: exam.patientAgeAtExam,
+        etag: exam.etag,
+      },
+      exam.etag
+    );
+  }
+
+  /**
    * Get the total examination count from the counter
    * @returns Total examination count
    */

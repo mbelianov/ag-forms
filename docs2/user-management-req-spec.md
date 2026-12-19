@@ -8,7 +8,7 @@
 
 ## 1. Overview
 
-The application uses Azure Table Storage with a three-role model (`admin`, `doctor`, `viewer`). User records live in the `Users` table under two partition keys: `USER/{userId}` for the user entity and `USERNAME/{normalizedUsername}` for the lookup index. Authentication is JWT-based with a 24-hour token lifetime and HttpOnly session cookies.
+The application uses Azure Table Storage with a four-role model (`admin`, `doctor`, `viewer`, `pap_expert`). `pap_expert` is the lab specialist who evaluates PAP tests; its PAP rights are enforced in the web app (see the PAP documentation). User records live in the `Users` table under two partition keys: `USER/{userId}` for the user entity and `USERNAME/{normalizedUsername}` for the lookup index. Authentication is JWT-based with a 24-hour token lifetime and HttpOnly session cookies.
 
 The following capabilities are **already implemented** and are included only for completeness:
 
@@ -25,14 +25,14 @@ The following capabilities are **not yet implemented** and are the subject of th
 
 ## 2. Roles and Permissions
 
-| Operation                    | admin | doctor | viewer |
-|------------------------------|:-----:|:------:|:------:|
-| List users                   | ✓     | ✗      | ✗      |
-| Create user                  | ✓     | ✗      | ✗      |
-| Update user                  | ✓     | ✗      | ✗      |
-| Delete user                  | ✓     | ✗      | ✗      |
-| Admin-forced password reset  | ✓     | ✗      | ✗      |
-| Self-service change password | ✓     | ✓      | ✓      |
+| Operation                    | admin | doctor | viewer | pap_expert |
+|------------------------------|:-----:|:------:|:------:|:----------:|
+| List users                   | ✓     | ✗      | ✗      | ✗          |
+| Create user                  | ✓     | ✗      | ✗      | ✗          |
+| Update user                  | ✓     | ✗      | ✗      | ✗          |
+| Delete user                  | ✓     | ✗      | ✗      | ✗          |
+| Admin-forced password reset  | ✓     | ✗      | ✗      | ✗          |
+| Self-service change password | ✓     | ✓      | ✓      | ✓          |
 
 ---
 
@@ -59,7 +59,7 @@ These invariants must be enforced by all write operations and must never be viol
 | 4.1.2 | Usernames shall be stored and compared case-insensitively. |
 | 4.1.3 | A duplicate username shall be rejected with HTTP 409. |
 | 4.1.4 | Password must meet the minimum strength policy (minimum 12 characters). |
-| 4.1.5 | Role must be one of `admin`, `doctor`, `viewer`. |
+| 4.1.5 | Role must be one of `admin`, `doctor`, `viewer`, `pap_expert`. |
 | 4.1.6 | A `USER_CREATED` audit event shall be logged with `newUserId`, `newUsername`, and `newUserRole`. |
 
 ### 4.2 REQ-USR-02 — Update User *(already implemented)*

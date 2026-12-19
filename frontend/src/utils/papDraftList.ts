@@ -8,7 +8,7 @@ export const PAP_PAGE_SIZE = 100;
 export const PAP_ROW_CAP = 1000;
 export const HINT_LOOKBACK_DAYS = 90;
 export const HINT_MAX_PAGES = 10;
-export const DEFAULT_RANGE_DAYS = 7;
+export const DEFAULT_RANGE_DAYS = 30;
 
 export type FetchPage = (continuationToken: string | undefined) => Promise<ExaminationsListResponse>;
 

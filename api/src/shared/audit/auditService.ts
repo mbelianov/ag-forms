@@ -725,7 +725,7 @@ export const logPapBlobDeleted = async (
         examinationId: string;
         patientId: string;
         mrn: string;
-        trigger: 'exam_delete' | 'patient_delete'; // which delete flow removed the blob
+        trigger: 'exam_delete' | 'patient_delete' | 'revert_to_draft'; // which flow removed the blob
     }
 ): Promise<void> => {
     await logAuditEvent(
@@ -756,7 +756,7 @@ export const logPapBlobDeleteFailed = async (
         examinationId: string;
         patientId: string;
         mrn: string;
-        trigger: 'exam_delete' | 'patient_delete';
+        trigger: 'exam_delete' | 'patient_delete' | 'revert_to_draft';
         errorCode?: string; // mapped error code only — no raw error message
     }
 ): Promise<void> => {
@@ -769,6 +769,40 @@ export const logPapBlobDeleteFailed = async (
             mrn: details.mrn,
             trigger: details.trigger,
             errorCode: details.errorCode
+        },
+        username
+    );
+};
+
+/**
+ * Log a PAP test reverted to draft (signature and PDF invalidated).
+ * CR-2: PAP_REVERTED_TO_DRAFT — identifiers only.
+ * @param userId - User ID who performed the revert
+ * @param username - Username
+ * @param details - Revert metadata
+ */
+export const logPapRevertedToDraft = async (
+    userId: string,
+    username: string,
+    details: {
+        examinationId: string;
+        patientId: string;
+        mrn: string;
+        previousStatus: string;
+        previousIsSigned: boolean;
+        previousSignedBy?: string;
+    }
+): Promise<void> => {
+    await logAuditEvent(
+        'PAP_REVERTED_TO_DRAFT',
+        userId,
+        {
+            examinationId: details.examinationId,
+            patientId: details.patientId,
+            mrn: details.mrn,
+            previousStatus: details.previousStatus,
+            previousIsSigned: details.previousIsSigned,
+            previousSignedBy: details.previousSignedBy
         },
         username
     );

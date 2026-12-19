@@ -14,7 +14,7 @@ export interface User {
   username: string;
   full_name: string;
   email: string;
-  role: 'admin' | 'doctor' | 'viewer';
+  role: 'admin' | 'doctor' | 'viewer' | 'pap_expert';
   last_login?: string;
 }
 

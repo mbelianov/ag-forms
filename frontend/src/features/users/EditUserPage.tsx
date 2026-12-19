@@ -49,7 +49,7 @@ export default function EditUserPage() {
   const [user, setUser] = useState<UserRecord | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [fullName, setFullName] = useState('');
-  const [role, setRole] = useState<'admin' | 'doctor' | 'viewer'>('doctor');
+  const [role, setRole] = useState<'admin' | 'doctor' | 'viewer' | 'pap_expert'>('doctor');
   const [isActive, setIsActive] = useState(true);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -201,10 +201,11 @@ export default function EditUserPage() {
         <Form onSubmit={handleSubmit}>
           <Stack gap={6}>
             <TextInput id="fullName" labelText="Full Name" value={fullName} onChange={(e) => { setFullName(e.target.value); if (errors.fullName) setErrors((p) => { const n = {...p}; delete n.fullName; return n; }); }} invalid={!!errors.fullName} invalidText={errors.fullName} disabled={isSubmitting} />
-            <Select id="role" labelText="Role" value={role} onChange={(e) => setRole(e.target.value as 'admin' | 'doctor' | 'viewer')} disabled={isSubmitting}>
+            <Select id="role" labelText="Role" value={role} onChange={(e) => setRole(e.target.value as 'admin' | 'doctor' | 'viewer' | 'pap_expert')} disabled={isSubmitting}>
               <SelectItem value="admin" text="Admin" />
               <SelectItem value="doctor" text="Doctor" />
               <SelectItem value="viewer" text="Viewer" />
+              <SelectItem value="pap_expert" text="PAP Expert" />
             </Select>
             <Toggle id="isActive" labelText="Account Active" labelA="Inactive" labelB="Active" toggled={isActive} onToggle={(checked: boolean) => setIsActive(checked)} disabled={isSubmitting} />
             <Stack orientation="horizontal" gap={4}>

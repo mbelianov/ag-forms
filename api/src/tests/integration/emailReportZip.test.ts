@@ -230,6 +230,19 @@ describe('POST /v1/examinations/{id}/email-report-zip (T7)', () => {
             expect(res.status).toBe(403);
             expect(factory).not.toHaveBeenCalled();
         });
+
+        test('pap_expert — 403 (CR-2: no email for the expert)', async () => {
+            const { token } = await createTestUser('pap_expert');
+            const patient = await createTestPatient();
+            const exam = await createSignedPapExamination(patient.patientId, 'pap/id/file.pdf');
+            const { factory } = installFakeTransport(jest.fn());
+
+            const res = await send(token, exam.examinationId, { encrypt_zip: false });
+
+            expect(res.status).toBe(403);
+            expect(factory).not.toHaveBeenCalled();
+        });
+
     });
 
     // ── Examination guards (before SMTP) ─────────────────────────────────────

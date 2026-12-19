@@ -50,7 +50,7 @@ function AppRoutes() {
         <Route
           path="/dashboard"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'doctor', 'viewer']}>
               <DashboardPage />
             </ProtectedRoute>
           }
@@ -66,7 +66,7 @@ function AppRoutes() {
         <Route
           path="/patients/new"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'doctor', 'viewer']}>
               <CreatePatientPage />
             </ProtectedRoute>
           }
@@ -82,7 +82,7 @@ function AppRoutes() {
         <Route
           path="/patients/:id/edit"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'doctor', 'viewer']}>
               <EditPatientPage />
             </ProtectedRoute>
           }
@@ -90,7 +90,7 @@ function AppRoutes() {
         <Route
           path="/examinations"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'doctor', 'viewer']}>
               <ExaminationsPage />
             </ProtectedRoute>
           }
@@ -98,7 +98,7 @@ function AppRoutes() {
         <Route
           path="/examinations/new"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute allowedRoles={['admin', 'doctor', 'viewer']}>
               <CreateExaminationPage />
             </ProtectedRoute>
           }
@@ -107,7 +107,7 @@ function AppRoutes() {
         <Route
           path="/examinations/pap-drafts"
           element={
-            <ProtectedRoute allowedRoles={['doctor', 'admin']}>
+            <ProtectedRoute allowedRoles={['pap_expert', 'doctor', 'admin']}>
               <PapDraftsPage />
             </ProtectedRoute>
           }

@@ -24,6 +24,7 @@ import { Edit, Add, ArrowLeft, TrashCan } from '@carbon/icons-react';
 import { patientService } from '../../services/patientService';
 import { examinationService } from '../../services/examinationService';
 import { useAuth } from '../../contexts/AuthContext';
+import { canManagePatients, forcedExaminationType, homeRouteFor } from '../../utils/papPermissions';
 import PageLoader from '../../components/PageLoader';
 import ErrorMessage from '../../components/ErrorMessage';
 import { useAutoNotification } from '../../utils/useAutoNotification';
@@ -43,6 +44,9 @@ export default function PatientDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const canManage = canManagePatients(user?.role);
+  // D5: the PAP expert only ever sees pap_test examinations and has no type filter.
+  const forcedType = forcedExaminationType(user?.role);
   const [patient, setPatient] = useState<Patient | null>(null);
   const [examinations, setExaminations] = useState<Examination[]>([]);
   const [selectedExamType, setSelectedExamType] = useState('');
@@ -90,7 +94,7 @@ export default function PatientDetailPage() {
     try {
       const result = await examinationService.getExaminations({
         patientId,
-        examinationType: examinationType || undefined,
+        examinationType: forcedType ?? (examinationType || undefined),
       });
       const sorted = [...result.examinations].sort(
         (a, b) => new Date(b.examDate).getTime() - new Date(a.examDate).getTime()
@@ -101,7 +105,7 @@ export default function PatientDetailPage() {
     } finally {
       setIsLoadingExaminations(false);
     }
-  }, []);
+  }, [forcedType]);
 
   useEffect(() => {
     if (!id) return;
@@ -186,7 +190,7 @@ export default function PatientDetailPage() {
   return (
     <div style={{ padding: '2rem', maxWidth: '1200px', margin: '0 auto' }}>
       <Breadcrumb noTrailingSlash style={{ marginBottom: '1rem' }}>
-        <BreadcrumbItem href="/dashboard">Home</BreadcrumbItem>
+        <BreadcrumbItem href={homeRouteFor(user?.role)}>Home</BreadcrumbItem>
         <BreadcrumbItem href="/patients">Patients</BreadcrumbItem>
         <BreadcrumbItem isCurrentPage>{patient.name}</BreadcrumbItem>
       </Breadcrumb>
@@ -223,7 +227,7 @@ export default function PatientDetailPage() {
               Back to Patients List
             </Button>
             {/* TASK-010: Edit/Create visible only to admin/doctor */}
-            {(user?.role === 'admin' || user?.role === 'doctor') && (
+            {canManage && (
               <Button
                 kind="secondary"
                 renderIcon={Edit}
@@ -232,7 +236,7 @@ export default function PatientDetailPage() {
                 Edit Patient
               </Button>
             )}
-            {(user?.role === 'admin' || user?.role === 'doctor') && (
+            {canManage && (
               <Button
                 kind="primary"
                 renderIcon={Add}
@@ -241,7 +245,7 @@ export default function PatientDetailPage() {
                 Create Exam {/* TASK-032 */}
               </Button>
             )}
-            {(user?.role === 'admin' || user?.role === 'doctor') && (
+            {canManage && (
               <Button
                 kind="danger"
                 renderIcon={TrashCan}
@@ -335,7 +339,7 @@ export default function PatientDetailPage() {
         <Tile>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
             <h3>Available Exams</h3>
-            {(user?.role === 'admin' || user?.role === 'doctor') && (
+            {canManage && (
               <Button
                 kind="tertiary"
                 size="sm"
@@ -347,20 +351,22 @@ export default function PatientDetailPage() {
             )}
           </div>
           
-          <div style={{ marginBottom: '1rem', maxWidth: '20rem' }}>
-            <Select
-              id="examTypeFilter"
-              labelText="Filter by Type"
-              value={selectedExamType}
-              onChange={(e) => setSelectedExamType(e.target.value)}
-              disabled={isLoadingExaminations}
-            >
-              <SelectItem value="" text="All Types" />
-              {EXAM_TYPES.map((type) => (
-                <SelectItem key={type.key} value={type.key} text={type.label} />
-              ))}
-            </Select>
-          </div>
+          {!forcedType && (
+            <div style={{ marginBottom: '1rem', maxWidth: '20rem' }}>
+              <Select
+                id="examTypeFilter"
+                labelText="Filter by Type"
+                value={selectedExamType}
+                onChange={(e) => setSelectedExamType(e.target.value)}
+                disabled={isLoadingExaminations}
+              >
+                <SelectItem value="" text="All Types" />
+                {EXAM_TYPES.map((type) => (
+                  <SelectItem key={type.key} value={type.key} text={type.label} />
+                ))}
+              </Select>
+            </div>
+          )}
 
           {isLoadingExaminations ? (
             <InlineLoading description="Loading tests..." />

@@ -27,6 +27,8 @@ import type { Examination } from '../../types';
 import ExaminationSections from './ExaminationSections';
 import PapExaminationDetail from './PapExaminationDetail';
 import PapReportActions from './PapReportActions';
+import PapRevertModal from './PapRevertModal';
+import { canBulkSign, canRevert, homeRouteFor, isPapExpert } from '../../utils/papPermissions';
 import PapEmailModal from './PapEmailModal';
 
 // Sub-Task 1: Tile section title style — ALL CAPS, 0.875rem, weight 600, #161616
@@ -57,9 +59,14 @@ export default function ExaminationDetailPage() {
   useAutoNotification(deleteSuccess ? 'done' : null, clearDeleteSuccess);
 
   const canEdit = user?.role === 'admin' || user?.role === 'doctor';
+  const isExpert = isPapExpert(user?.role);
   const isPap = examination?.examinationType === 'pap_test';
+  // D10: completed/reviewed PAP tests are read-only; the expert may edit PAP drafts only (D3).
+  const showEdit = (canEdit || (isExpert && isPap)) && !(isPap && examination?.status !== 'draft');
   // D1: PAP tests can be deleted by admins only.
   const canDelete = canEdit && (!isPap || user?.role === 'admin');
+  // The expert has no "Exams" list; the shared PAP Tests list takes its place (D9).
+  const listRoute = isExpert ? '/examinations/pap-drafts' : '/examinations';
 
   const loadExamination = useCallback(async () => {
     if (!id) {
@@ -96,7 +103,13 @@ export default function ExaminationDetailPage() {
     }
   }, [id]);
 
-  const papReport = usePapReport(isPap ? examination : null, canEdit, refreshExamination);
+  const papReport = usePapReport(
+    isPap ? examination : null,
+    canEdit,
+    refreshExamination,
+    canRevert(user?.role, examination?.status),
+    canBulkSign(user?.role)
+  );
 
   const handleEdit = () => {
     navigate(`/examinations/${id}/edit`);
@@ -130,7 +143,7 @@ export default function ExaminationDetailPage() {
   };
 
   const handleBackToExaminations = () => {
-    navigate('/examinations');
+    navigate(listRoute);
   };
 
   const handleBackToPatient = () => {
@@ -196,8 +209,8 @@ export default function ExaminationDetailPage() {
   return (
     <div style={{ padding: '2rem', maxWidth: '1200px', margin: '0 auto' }}>
       <Breadcrumb noTrailingSlash style={{ marginBottom: '1rem' }}>
-        <BreadcrumbItem href="/dashboard">Home</BreadcrumbItem>
-        <BreadcrumbItem href="/examinations">Exams</BreadcrumbItem>
+        <BreadcrumbItem href={homeRouteFor(user?.role)}>Home</BreadcrumbItem>
+        <BreadcrumbItem href={listRoute}>{isExpert ? 'PAP Tests' : 'Exams'}</BreadcrumbItem>
         <BreadcrumbItem isCurrentPage>
           {examination.patientName} — {compositeTypeLabel} — {formatPlainDate(examination.examDate)}
         </BreadcrumbItem>
@@ -270,7 +283,7 @@ export default function ExaminationDetailPage() {
             {/* TASK-021: Email report — admin/doctor only */}
             {!isPap && canEdit && <EmailReportButton examination={examination} />}
             {/* TASK-010: Edit visible only to admin/doctor */}
-            {canEdit && (
+            {showEdit && (
               <Button
                 kind="primary"
                 renderIcon={Edit}
@@ -443,7 +456,7 @@ export default function ExaminationDetailPage() {
           )}
           {!isPap && <PrintButton examination={examination} />}
           {!isPap && canEdit && <EmailReportButton examination={examination} />}
-          {canEdit && (
+          {showEdit && (
             <Button kind="primary" renderIcon={Edit} onClick={handleEdit}>
               Edit
             </Button>
@@ -465,6 +478,8 @@ export default function ExaminationDetailPage() {
           onPdfGone={papReport.reportPdfGone}
         />
       )}
+
+      {isPap && <PapRevertModal examination={examination} report={papReport} />}
 
       {/* Delete confirmation modal */}
       <Modal

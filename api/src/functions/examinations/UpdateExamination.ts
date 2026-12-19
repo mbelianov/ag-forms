@@ -2,14 +2,42 @@ import { app, HttpRequest, HttpResponseInit, InvocationContext } from '@azure/fu
 import { requireAuth, requireRole } from '../../shared/auth/authMiddleware';
 import { handleError } from '../../shared/http/errorHandler';
 import { successResponse, unauthorizedResponse, forbiddenResponse, errorResponse } from '../../shared/http/responseHelpers';
-import { getEntity, updateEntity, ensureTableExists } from '../../shared/storage/tableClient';
+import { getEntity, updateEntity, ensureTableExists, getTableClient } from '../../shared/storage/tableClient';
 import { validateExamination } from '../../shared/validation/validation';
-import { logExaminationUpdated } from '../../shared/audit/auditService';
+import { logExaminationUpdated, logPapRevertedToDraft, logPapBlobDeleted, logPapBlobDeleteFailed } from '../../shared/audit/auditService';
+import { deletePapPdfIfExists, markPapPdfPending } from '../../shared/storage/papBlobService';
 import { serializeExaminationData, deserializeExaminationData } from '../../shared/storage/examinationSerializer';
 import { Examination, Patient, ExaminationUpdateRequest } from '../../types';
 
 const EXAMINATIONS_TABLE = 'Examinations';
 const PATIENTS_TABLE = 'Patients';
+
+/** Signature and PDF fields that are removed from storage when a PAP test is reverted to draft. */
+const REVERT_CLEARED_FIELDS = [
+    'signedBy', 'signedByName', 'signedAt', 'signatureProvider',
+    'signatureEnvelope', 'pdfBlobName', 'pdfSha256'
+] as const;
+
+/**
+ * Replace-mode write (Merge mode cannot remove properties). Maps 412 to the
+ * "Concurrency conflict" message the handler turns into HTTP 409.
+ */
+async function replaceEntity(entity: any, etag: string): Promise<void> {
+    try {
+        await getTableClient(EXAMINATIONS_TABLE).updateEntity(entity, 'Replace', { etag });
+    } catch (error: any) {
+        if (error.statusCode === 412) {
+            throw new Error('Concurrency conflict: Entity was modified by another process');
+        }
+        throw new Error(`Failed to update entity in ${EXAMINATIONS_TABLE}: ${error.message}`);
+    }
+}
+
+function withoutSignatureFields<T extends Record<string, any>>(entity: T): T {
+    const copy: any = { ...entity, isSigned: false };
+    for (const field of REVERT_CLEARED_FIELDS) delete copy[field];
+    return copy;
+}
 
 export async function updateExamination(request: HttpRequest, context: InvocationContext): Promise<HttpResponseInit> {
     try {
@@ -18,7 +46,7 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
             return unauthorizedResponse('Authentication required');
         }
 
-        const hasRole = requireRole(user, ['doctor', 'admin']);
+        const hasRole = requireRole(user, ['doctor', 'admin', 'pap_expert']);
         if (!hasRole) {
             return forbiddenResponse('Doctor or admin role required');
         }
@@ -158,8 +186,18 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
         updatedLookupEntity.updatedAt = now;
         updatedLookupEntity.updatedBy = user.userId;
 
+        // CR-2 (D8, D13): a pap_test moving from completed/reviewed back to draft is a revert —
+        // the signature and PDF are invalidated on both rows and the blob is deleted.
+        const isPapRevert = existingExam.examinationType === 'pap_test'
+            && (existingExam.status === 'completed' || existingExam.status === 'reviewed')
+            && updatedLookupEntity.status === 'draft';
+
         // Update lookup entity
-        await updateEntity(EXAMINATIONS_TABLE, updatedLookupEntity);
+        if (isPapRevert) {
+            await replaceEntity(withoutSignatureFields(updatedLookupEntity), etag);
+        } else {
+            await updateEntity(EXAMINATIONS_TABLE, updatedLookupEntity);
+        }
 
         // ST-02: Use primaryRowKey for O(1) direct lookup of the primary entity —
         //        replaces the old for-await partition scan.
@@ -186,9 +224,16 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
                     updatedAt: now,
                     updatedBy: user.userId
                 };
-
-                await updateEntity(EXAMINATIONS_TABLE, updatedPrimaryEntity);
+                if (isPapRevert) {
+                    await replaceEntity({ ...withoutSignatureFields(updatedPrimaryEntity), etag: '*' }, '*');
+                } else {
+                    await updateEntity(EXAMINATIONS_TABLE, updatedPrimaryEntity);
+                }
             }
+        }
+
+        if (isPapRevert) {
+            await finishPapRevert(existingExam, user, context);
         }
 
         await logExaminationUpdated(user.userId, examinationId, changedFields);
@@ -196,7 +241,9 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
         context.log('Examination updated:', { examinationId, changedFields, updatedBy: user.userId });
 
         // Return updated entity without etag in response
-        const responseEntity = { ...updatedLookupEntity };
+        const responseEntity = isPapRevert
+            ? withoutSignatureFields(updatedLookupEntity)
+            : { ...updatedLookupEntity };
         delete responseEntity.etag;
 
         return successResponse({
@@ -213,6 +260,43 @@ export async function updateExamination(request: HttpRequest, context: Invocatio
         
         return handleError(error, context);
     }
+}
+
+/** Delete the revoked PDF blob (failure never blocks the update) and write the audit record. */
+async function finishPapRevert(
+    existingExam: Examination,
+    user: { userId: string; username: string },
+    context: InvocationContext
+): Promise<void> {
+    const auditBase = {
+        examinationId: existingExam.examinationId,
+        patientId: existingExam.patientId,
+        mrn: existingExam.mrn
+    };
+
+    if (existingExam.pdfBlobName) {
+        try {
+            await deletePapPdfIfExists(existingExam.pdfBlobName);
+            logPapBlobDeleted(user.userId, user.username, { ...auditBase, trigger: 'revert_to_draft' })
+                .catch(() => { /* non-fatal */ });
+        } catch (blobErr: any) {
+            context.error('PAP PDF blob delete failed on revert:', existingExam.examinationId, blobErr?.message);
+            // A revoked report must not survive: let the 14-day orphan rule remove it.
+            await markPapPdfPending(existingExam.pdfBlobName).catch(() => { /* best-effort */ });
+            logPapBlobDeleteFailed(user.userId, user.username, {
+                ...auditBase,
+                trigger: 'revert_to_draft',
+                errorCode: blobErr?.code || blobErr?.errorCode || 'UNKNOWN'
+            }).catch(() => { /* non-fatal */ });
+        }
+    }
+
+    await logPapRevertedToDraft(user.userId, user.username, {
+        ...auditBase,
+        previousStatus: existingExam.status,
+        previousIsSigned: existingExam.isSigned === true,
+        previousSignedBy: existingExam.signedBy
+    });
 }
 
 app.http('UpdateExamination', {
