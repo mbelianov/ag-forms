@@ -263,15 +263,6 @@ No plaintext password should be committed to source control or documentation.
 
 ```text
 NODE_ENV=production
-API_VERSION=v1
-APP_BASE_URL=https://api.ultrasound-app.example.com
-FRONTEND_BASE_URL=https://ultrasound-app.example.com
-
-STORAGE_ACCOUNT_NAME=stultrasoundprod
-TABLES_USERS=Users
-TABLES_PATIENTS=Patients
-TABLES_EXAMINATIONS=Examinations
-TABLES_AUDIT_LOGS=AuditLogs
 
 JWT_SECRET=<generate-with-node-crypto-randomBytes-64>
 AZURE_STORAGE_CONNECTION_STRING=<storage-connection-string>
@@ -290,11 +281,10 @@ QES_PROVIDER=mock
 # QES_MOCK_REJECTED=1     # every sign call is rejected (502)
 # QES_MOCK_LATENCY_MS=0   # artificial delay per sign call in milliseconds
 
-TOKEN_EXPIRATION_HOURS=8
-PASSWORD_HASH_ALGORITHM=argon2id
-
 APPLICATIONINSIGHTS_CONNECTION_STRING=<provided-by-platform-or-secure-config>
 ```
+
+The storage account is configured solely through `AZURE_STORAGE_CONNECTION_STRING`; the table names (`Users`, `Patients`, `Examinations`, `Counters`, `AuditLogs`) and blob container (`pap-pdfs`) are fixed in code.
 
 #### Frontend
 
